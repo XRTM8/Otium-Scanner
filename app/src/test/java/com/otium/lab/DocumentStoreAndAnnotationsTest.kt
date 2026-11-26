@@ -34,6 +34,8 @@ class DocumentStoreAndAnnotationsTest {
 
         documentStore.addOrUpdateDocument(uriA, "scan_alpha", isScanned = true, page = 3, total = 10)
         val storedA = documentStore.getDocuments().first { it.uriString == uriA.toString() }
+        documentStore.updateFolder(uriA, "فواتير")
+        assertEquals("فواتير", documentStore.getDocuments().first { it.uriString == uriA.toString() }.folder)
 
         assertTrue(documentStore.renameDocument(storedA, "target_name"))
 
