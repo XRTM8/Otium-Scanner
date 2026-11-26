@@ -28,7 +28,7 @@ fun LibraryHeader(
     ) {
         Column {
             Text(
-                text = "مكتبة المستندات",
+                text = "المستندات الممسوحة",
                 fontSize = 24.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground

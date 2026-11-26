@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import com.tom_roush.pdfbox.multipdf.PDFMergerUtility
+import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -171,25 +173,45 @@ object PdfExporter {
             suffix++
         }
         val stagingFile = File(docsDir, ".${outputFile.name}.partial")
-        val streams = mutableListOf<java.io.InputStream>()
+        val pdfDocument = PdfDocument()
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        var pageIndex = 0
         try {
-            val merger = PDFMergerUtility()
-            merger.destinationFileName = stagingFile.absolutePath
             for (uri in uris) {
-                val input = if (uri.scheme == "file") {
-                    File(uri.path ?: "").inputStream()
+                val pfd = if (uri.scheme == "file") {
+                    ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
                 } else {
-                    context.contentResolver.openInputStream(uri)
+                    context.contentResolver.openFileDescriptor(uri, "r")
                         ?: throw IllegalStateException("تعذر فتح أحد الملفات للدمج")
                 }
-                streams.add(input)
-                merger.addSource(input)
+                pfd.use { fd ->
+                    PdfRenderer(fd).use { renderer ->
+                        for (i in 0 until renderer.pageCount) {
+                            pageIndex++
+                            val page = renderer.openPage(i)
+                            try {
+                                val targetW = 1400
+                                val targetH = (targetW * (page.height.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(100)
+                                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                bmp.eraseColor(Color.WHITE)
+                                page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                val outInfo = PdfDocument.PageInfo.Builder(page.width.coerceAtLeast(100), page.height.coerceAtLeast(100), pageIndex).create()
+                                val outPage = pdfDocument.startPage(outInfo)
+                                outPage.canvas.drawBitmap(bmp, null, Rect(0, 0, outInfo.pageWidth, outInfo.pageHeight), paint)
+                                pdfDocument.finishPage(outPage)
+                                bmp.recycle()
+                            } finally {
+                                page.close()
+                            }
+                        }
+                    }
+                }
             }
-            merger.mergeDocuments(com.tom_roush.pdfbox.io.MemoryUsageSetting.setupTempFileOnly())
+            FileOutputStream(stagingFile).use { pdfDocument.writeTo(it) }
             if (!stagingFile.renameTo(outputFile)) throw IllegalStateException("تعذر حفظ الملف المدمج")
             outputFile
         } finally {
-            streams.forEach { runCatching { it.close() } }
+            pdfDocument.close()
             if (stagingFile.exists()) stagingFile.delete()
         }
     }

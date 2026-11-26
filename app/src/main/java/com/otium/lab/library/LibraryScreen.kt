@@ -12,7 +12,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.LibraryAdd
@@ -161,13 +161,13 @@ fun LibraryScreen(
         floatingActionButton = {
             if (!isLandscape) {
                 ExtendedFloatingActionButton(
-                    onClick = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                    onClick = onNavigateToScanner,
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     shape = RoundedCornerShape(16.dp),
-                    icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    text = { Text("فتح ملف PDF", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                    modifier = Modifier.height(48.dp)
+                    icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
+                    text = { Text("مسح مستند", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
+                    modifier = Modifier.height(50.dp)
                 )
             }
         }

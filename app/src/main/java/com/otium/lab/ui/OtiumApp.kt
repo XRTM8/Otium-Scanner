@@ -22,11 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.library.LibraryScreen
-import com.otium.lab.pdf.PdfViewerScreen
 import com.otium.lab.scanner.CameraScannerScreen
 import com.otium.lab.scanner.CropAndFilterScreen
 import com.otium.lab.scanner.ScanSessionState
 import com.otium.lab.scanner.ScanReviewScreen
+import com.otium.lab.scanner.ScannerPdfPreviewScreen
 import com.otium.lab.ui.components.AppDestination
 import com.otium.lab.ui.components.AppNavigationShell
 import com.otium.lab.ui.theme.ThemePreferences
@@ -85,10 +85,9 @@ fun OtiumApp(
     MaterialTheme(colorScheme = themePreferences.getColorScheme()) {
         Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             when {
-                activePdfUri != null -> PdfViewerScreen(
+                activePdfUri != null -> ScannerPdfPreviewScreen(
                     uri = activePdfUri!!,
                     title = activePdfTitle,
-                    themePreferences = themePreferences,
                     onClose = { activePdfUri = null }
                 )
                 scanSession.capturedImageBytes != null -> CropAndFilterScreen(

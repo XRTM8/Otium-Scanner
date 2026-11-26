@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.sp
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.ui.components.UpdateBanner
 import com.otium.lab.ui.settings.components.AboutOtiumCard
-import com.otium.lab.ui.settings.components.ReadingPreferencesCard
 import com.otium.lab.ui.settings.components.StorageCacheCard
 import com.otium.lab.ui.settings.components.ThemeSelectionCard
 import com.otium.lab.ui.theme.ThemePreferences
@@ -43,10 +42,7 @@ fun SettingsScreen(
         // 2. Theme Selection
         ThemeSelectionCard(themePreferences = themePreferences)
 
-        // 3. Reading Preferences (Keep screen on, volume keys, layout)
-        ReadingPreferencesCard(themePreferences = themePreferences)
-
-        // 4. Storage & Cache Management
+        // 3. Storage & Cache Management
         StorageCacheCard(documentStore = documentStore)
 
         // 5. About Otium System Specs

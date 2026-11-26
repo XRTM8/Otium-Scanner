@@ -723,10 +723,6 @@ internal interface UniffiForeignFutureCompleteVoid : com.sun.jna.Callback {
 
 
 
-
-
-
-
 // A JNA Library to expose the extern-C FFI definitions.
 // This is an implementation detail which will be called internally by the public API.
 
@@ -744,15 +740,11 @@ internal interface UniffiLib : Library {
 
     fun uniffi_otium_bridge_fn_func_bridge_apply_scan_filter(`imageBytes`: RustBuffer.ByValue,`filterMode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
-    fun uniffi_otium_bridge_fn_func_bridge_arabic_stem(`word`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
     fun uniffi_otium_bridge_fn_func_bridge_deskew_and_clean(`imageBytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_otium_bridge_fn_func_bridge_detect_document_edges(`imageBytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_otium_bridge_fn_func_bridge_dewarp_book(`imageBytes`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    fun uniffi_otium_bridge_fn_func_bridge_find_arabic_matches(`text`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     fun uniffi_otium_bridge_fn_func_bridge_warp_and_filter(`imageBytes`: RustBuffer.ByValue,`corners`: RustBuffer.ByValue,`filterMode`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -872,15 +864,11 @@ internal interface UniffiLib : Library {
     ): Unit
     fun uniffi_otium_bridge_checksum_func_bridge_apply_scan_filter(
     ): Short
-    fun uniffi_otium_bridge_checksum_func_bridge_arabic_stem(
-    ): Short
     fun uniffi_otium_bridge_checksum_func_bridge_deskew_and_clean(
     ): Short
     fun uniffi_otium_bridge_checksum_func_bridge_detect_document_edges(
     ): Short
     fun uniffi_otium_bridge_checksum_func_bridge_dewarp_book(
-    ): Short
-    fun uniffi_otium_bridge_checksum_func_bridge_find_arabic_matches(
     ): Short
     fun uniffi_otium_bridge_checksum_func_bridge_warp_and_filter(
     ): Short
@@ -906,9 +894,6 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
     if (lib.uniffi_otium_bridge_checksum_func_bridge_apply_scan_filter() != 3112.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_otium_bridge_checksum_func_bridge_arabic_stem() != 24451.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
     if (lib.uniffi_otium_bridge_checksum_func_bridge_deskew_and_clean() != 50013.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -916,9 +901,6 @@ private fun uniffiCheckApiChecksums(lib: UniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_otium_bridge_checksum_func_bridge_dewarp_book() != 15122.toShort()) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_otium_bridge_checksum_func_bridge_find_arabic_matches() != 52324.toShort()) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_otium_bridge_checksum_func_bridge_warp_and_filter() != 45109.toShort()) {
@@ -1093,38 +1075,6 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
     override fun write(value: ByteArray, buf: ByteBuffer) {
         buf.putInt(value.size)
         buf.put(value)
-    }
-}
-
-
-
-data class ArabicMatchRecord (
-    var `startOffset`: kotlin.UInt, 
-    var `endOffset`: kotlin.UInt
-) {
-    
-    companion object
-}
-
-/**
- * @suppress
- */
-public object FfiConverterTypeArabicMatchRecord: FfiConverterRustBuffer<ArabicMatchRecord> {
-    override fun read(buf: ByteBuffer): ArabicMatchRecord {
-        return ArabicMatchRecord(
-            FfiConverterUInt.read(buf),
-            FfiConverterUInt.read(buf),
-        )
-    }
-
-    override fun allocationSize(value: ArabicMatchRecord) = (
-            FfiConverterUInt.allocationSize(value.`startOffset`) +
-            FfiConverterUInt.allocationSize(value.`endOffset`)
-    )
-
-    override fun write(value: ArabicMatchRecord, buf: ByteBuffer) {
-            FfiConverterUInt.write(value.`startOffset`, buf)
-            FfiConverterUInt.write(value.`endOffset`, buf)
     }
 }
 
@@ -1338,48 +1288,11 @@ public object FfiConverterOptionalTypeDetectedDocumentRecord: FfiConverterRustBu
         }
     }
 }
-
-
-
-
-/**
- * @suppress
- */
-public object FfiConverterSequenceTypeArabicMatchRecord: FfiConverterRustBuffer<List<ArabicMatchRecord>> {
-    override fun read(buf: ByteBuffer): List<ArabicMatchRecord> {
-        val len = buf.getInt()
-        return List<ArabicMatchRecord>(len) {
-            FfiConverterTypeArabicMatchRecord.read(buf)
-        }
-    }
-
-    override fun allocationSize(value: List<ArabicMatchRecord>): ULong {
-        val sizeForLength = 4UL
-        val sizeForItems = value.map { FfiConverterTypeArabicMatchRecord.allocationSize(it) }.sum()
-        return sizeForLength + sizeForItems
-    }
-
-    override fun write(value: List<ArabicMatchRecord>, buf: ByteBuffer) {
-        buf.putInt(value.size)
-        value.iterator().forEach {
-            FfiConverterTypeArabicMatchRecord.write(it, buf)
-        }
-    }
-}
     @Throws(BridgeException::class) fun `bridgeApplyScanFilter`(`imageBytes`: kotlin.ByteArray, `filterMode`: kotlin.String): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
     uniffiRustCallWithError(BridgeException) { _status ->
     UniffiLib.INSTANCE.uniffi_otium_bridge_fn_func_bridge_apply_scan_filter(
         FfiConverterByteArray.lower(`imageBytes`),FfiConverterString.lower(`filterMode`),_status)
-}
-    )
-    }
-    
- fun `bridgeArabicStem`(`word`: kotlin.String): kotlin.String {
-            return FfiConverterString.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_otium_bridge_fn_func_bridge_arabic_stem(
-        FfiConverterString.lower(`word`),_status)
 }
     )
     }
@@ -1409,15 +1322,6 @@ public object FfiConverterSequenceTypeArabicMatchRecord: FfiConverterRustBuffer<
     uniffiRustCallWithError(BridgeException) { _status ->
     UniffiLib.INSTANCE.uniffi_otium_bridge_fn_func_bridge_dewarp_book(
         FfiConverterByteArray.lower(`imageBytes`),_status)
-}
-    )
-    }
-    
- fun `bridgeFindArabicMatches`(`text`: kotlin.String, `query`: kotlin.String): List<ArabicMatchRecord> {
-            return FfiConverterSequenceTypeArabicMatchRecord.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.INSTANCE.uniffi_otium_bridge_fn_func_bridge_find_arabic_matches(
-        FfiConverterString.lower(`text`),FfiConverterString.lower(`query`),_status)
 }
     )
     }

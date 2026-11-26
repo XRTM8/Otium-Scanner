@@ -46,16 +46,4 @@ class MainActivity : ComponentActivity() {
         incomingPdfTitle = DocumentStore.resolveDisplayName(this, uri)
         incomingPdfUri = uri
     }
-
-    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
-        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN && com.otium.lab.pdf.util.ReaderKeyEvents.onNextPage != null) {
-            com.otium.lab.pdf.util.ReaderKeyEvents.onNextPage?.invoke()
-            return true
-        }
-        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP && com.otium.lab.pdf.util.ReaderKeyEvents.onPrevPage != null) {
-            com.otium.lab.pdf.util.ReaderKeyEvents.onPrevPage?.invoke()
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
 }

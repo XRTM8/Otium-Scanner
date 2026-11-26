@@ -7,7 +7,7 @@ plugins {
 }
 
 val versionMajor = 1
-val versionMinor = 0
+val versionMinor = 1
 val versionPatch = 0
 val baseVersionCode = (versionMajor * 1_000_000) + (versionMinor * 10_000) + (versionPatch * 100)
 val appVersionName = "$versionMajor.$versionMinor.$versionPatch"
@@ -130,9 +130,6 @@ dependencies {
 
     // Native Bridge UniFFI (JNA)
     implementation(libs.jna)
-
-    // PDFBox Android (Offline Text Extraction & Positioning)
-    implementation(libs.pdfbox.android)
 
     // Network & In-App Updater
     implementation(libs.okhttp)

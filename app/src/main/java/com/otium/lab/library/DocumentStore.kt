@@ -9,7 +9,6 @@ import com.otium.lab.core.database.OtiumDbHelper
 import com.otium.lab.library.util.DocumentExporter
 import com.otium.lab.library.util.DocumentNameResolver
 import com.otium.lab.library.util.PdfThumbnailLoader
-import com.otium.lab.pdf.store.AnnotationStore
 import java.io.File
 
 class DocumentStore(private val context: Context) {
@@ -148,7 +147,6 @@ class DocumentStore(private val context: Context) {
         }
         try {
             PdfThumbnailLoader.deleteThumbnail(context, doc.uri)
-            AnnotationStore(context).clearAllHighlights(doc.uri)
         } catch (_: Exception) {}
         val db = dbHelper.writableDatabase
         return db.delete(OtiumDbHelper.TABLE_DOCUMENTS, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(doc.uriString)) > 0
