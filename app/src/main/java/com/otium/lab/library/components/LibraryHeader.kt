@@ -40,16 +40,14 @@ fun LibraryHeader(
             )
         }
 
-        if (isLandscape) {
-            Button(
-                onClick = onOpenPdfPicker,
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("فتح ملف PDF", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            }
+        Button(
+            onClick = onOpenPdfPicker,
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            shape = MaterialTheme.shapes.small
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(if (isLandscape) "فتح ملف PDF" else "فتح PDF", fontWeight = FontWeight.Bold, fontSize = 13.sp)
         }
     }
 }

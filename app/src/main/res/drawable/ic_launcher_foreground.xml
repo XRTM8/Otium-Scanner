@@ -1,31 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Subtle Background Ambient Glow -->
+    <!-- Subtle Crimson Under-glow -->
     <path
-        android:fillColor="#1F080F"
-        android:pathData="M54,20 C72.78,20 88,35.22 88,54 C88,72.78 72.78,88 54,88 C35.22,88 20,72.78 20,54 C20,35.22 35.22,20 54,20 Z" />
+        android:fillColor="#22FF3366"
+        android:pathData="M54,54m-24,0a24,24 0,1 1,48 0a24,24 0,1 1,-48 0" />
 
-    <!-- Left Book Wing (Regal Burgundy) -->
+    <!-- Scanner Viewfinder Corner Brackets (Platinum White) -->
     <path
-        android:fillColor="#881337"
-        android:pathData="M52,32 C41,30 30,33 24,39 L24,75 C30,69 41,67 52,69 Z" />
-
-    <!-- Right Book Wing (Vibrant Ruby) -->
+        android:fillColor="#F5F6F8"
+        android:pathData="M28,40 L28,31 C28,29.3 29.3,28 31,28 L40,28 L40,31.5 L31.5,31.5 L31.5,40 Z" />
     <path
-        android:fillColor="#F43F5E"
-        android:pathData="M56,32 C67,30 78,33 84,39 L84,75 C78,69 67,67 56,69 Z" />
+        android:fillColor="#F5F6F8"
+        android:pathData="M80,40 L80,31 C80,29.3 78.7,28 77,28 L68,28 L68,31.5 L76.5,31.5 L76.5,40 Z" />
+    <path
+        android:fillColor="#F5F6F8"
+        android:pathData="M28,68 L28,77 C28,78.7 29.3,80 31,80 L40,80 L40,76.5 L31.5,76.5 L31.5,68 Z" />
+    <path
+        android:fillColor="#F5F6F8"
+        android:pathData="M80,68 L80,77 C80,78.7 78.7,80 77,80 L68,80 L68,76.5 L76.5,76.5 L76.5,68 Z" />
 
-    <!-- Spine / Center Pillar (Platinum White) -->
+    <!-- Document Sheet -->
+    <path
+        android:fillColor="#F5F6F8"
+        android:pathData="M39,35 L61,35 L69,43 L69,73 L39,73 Z" />
+    <!-- Folded Corner -->
+    <path
+        android:fillColor="#C4C9D4"
+        android:pathData="M61,35 L61,43 L69,43 Z" />
+
+    <!-- Horizontal Crimson Scan Beam -->
+    <path
+        android:fillColor="#E02447"
+        android:pathData="M33,52 L75,52 L75,56.5 L33,56.5 Z" />
+    <path
+        android:fillColor="#9C1030"
+        android:pathData="M33,55 L75,55 L75,56.5 L33,56.5 Z" />
+
+    <!-- XRTM8 Signature Diamond Nuqta (Top Right) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M52.5,30 L55.5,30 L55.5,72 L52.5,72 Z" />
-
-    <!-- Regal Crown Star Accent (Warm Gold) -->
+        android:pathData="M74,21 L80,27 L74,33 L68,27 Z" />
     <path
-        android:fillColor="#E2C799"
-        android:pathData="M54,22 L56.8,28.5 L63,29 L58.3,33.2 L59.6,39 L54,35.7 L48.4,39 L49.7,33.2 L45,29 L51.2,28.5 Z" />
+        android:fillColor="#FFB3C1"
+        android:pathData="M74,23.5 L77.5,27 L74,30.5 L70.5,27 Z" />
 </vector>

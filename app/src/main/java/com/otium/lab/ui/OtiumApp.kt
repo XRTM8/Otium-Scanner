@@ -17,6 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.core.view.WindowCompat
+import com.otium.lab.core.extensions.findActivity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,6 +34,8 @@ import com.otium.lab.scanner.ScanReviewScreen
 import com.otium.lab.scanner.ScannerPdfPreviewScreen
 import com.otium.lab.ui.components.AppDestination
 import com.otium.lab.ui.components.AppNavigationShell
+import com.otium.lab.ui.theme.OtiumShapes
+import com.otium.lab.ui.theme.OtiumTypography
 import com.otium.lab.ui.theme.ThemePreferences
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,7 +67,7 @@ fun OtiumApp(
     }
     BackHandler(enabled = activePdfUri != null) { activePdfUri = null }
     BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes != null) {
-        if (!scanSession.isStagingPage) scanSession.capturedImageBytes = null
+        if (!scanSession.isStagingPage) scanSession.cancelCropOrEdit()
     }
     BackHandler(enabled = activePdfUri == null && scanSession.isReviewingBatch) {
         scanSession.closeReview()
@@ -82,7 +89,23 @@ fun OtiumApp(
         }
     }
 
-    MaterialTheme(colorScheme = themePreferences.getColorScheme()) {
+    val view = LocalView.current
+    val currentTheme = themePreferences.currentTheme.value
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = context.findActivity()?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = currentTheme.isLightAppearance
+            insetsController.isAppearanceLightNavigationBars = currentTheme.isLightAppearance
+        }
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+        MaterialTheme(
+            colorScheme = themePreferences.getColorScheme(),
+            typography = OtiumTypography,
+            shapes = OtiumShapes
+        ) {
         Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             when {
                 activePdfUri != null -> ScannerPdfPreviewScreen(
@@ -192,5 +215,6 @@ fun OtiumApp(
                 }
             }
         }
+    }
     }
 }
