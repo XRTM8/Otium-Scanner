@@ -1,0 +1,17 @@
+[package]
+name = "otium-bridge"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[lib]
+name = "otium_bridge"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+otium-core.workspace = true
+otium-scanner = { path = "../otium-scanner" }
+image.workspace = true
+thiserror.workspace = true
+uniffi = { version = "0.28", features = ["cli"] }
