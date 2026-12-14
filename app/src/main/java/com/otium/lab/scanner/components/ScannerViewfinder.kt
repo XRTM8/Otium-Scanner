@@ -67,35 +67,36 @@ fun ScannerViewfinder(
             }
             return@Canvas
         }
-        val insetX = 24.dp.toPx()
-        val insetY = 90.dp.toPx()
-        val strokeWidth = 3.5.dp.toPx()
-        val cornerLength = 32.dp.toPx()
-        val color = primaryColor.copy(alpha = pulseAlpha)
+        val insetX = 28.dp.toPx()
+        val topInset = 142.dp.toPx()
+        val bottomInset = 225.dp.toPx()
+        val strokeWidth = 3.dp.toPx()
+        val cornerLength = 30.dp.toPx()
+        val color = Color.White.copy(alpha = pulseAlpha)
 
         val w = size.width - insetX * 2
-        val h = size.height - insetY * 2
+        val h = (size.height - topInset - bottomInset).coerceAtLeast(120f)
 
         // Top-Left
-        drawLine(color, Offset(insetX, insetY), Offset(insetX + cornerLength, insetY), strokeWidth)
-        drawLine(color, Offset(insetX, insetY), Offset(insetX, insetY + cornerLength), strokeWidth)
+        drawLine(color, Offset(insetX, topInset), Offset(insetX + cornerLength, topInset), strokeWidth)
+        drawLine(color, Offset(insetX, topInset), Offset(insetX, topInset + cornerLength), strokeWidth)
 
         // Top-Right
-        drawLine(color, Offset(insetX + w, insetY), Offset(insetX + w - cornerLength, insetY), strokeWidth)
-        drawLine(color, Offset(insetX + w, insetY), Offset(insetX + w, insetY + cornerLength), strokeWidth)
+        drawLine(color, Offset(insetX + w, topInset), Offset(insetX + w - cornerLength, topInset), strokeWidth)
+        drawLine(color, Offset(insetX + w, topInset), Offset(insetX + w, topInset + cornerLength), strokeWidth)
 
         // Bottom-Left
-        drawLine(color, Offset(insetX, insetY + h), Offset(insetX + cornerLength, insetY + h), strokeWidth)
-        drawLine(color, Offset(insetX, insetY + h), Offset(insetX, insetY + h - cornerLength), strokeWidth)
+        drawLine(color, Offset(insetX, topInset + h), Offset(insetX + cornerLength, topInset + h), strokeWidth)
+        drawLine(color, Offset(insetX, topInset + h), Offset(insetX, topInset + h - cornerLength), strokeWidth)
 
         // Bottom-Right
-        drawLine(color, Offset(insetX + w, insetY + h), Offset(insetX + w - cornerLength, insetY + h), strokeWidth)
-        drawLine(color, Offset(insetX + w, insetY + h), Offset(insetX + w, insetY + h - cornerLength), strokeWidth)
+        drawLine(color, Offset(insetX + w, topInset + h), Offset(insetX + w - cornerLength, topInset + h), strokeWidth)
+        drawLine(color, Offset(insetX + w, topInset + h), Offset(insetX + w, topInset + h - cornerLength), strokeWidth)
 
         // Horizon Alignment Crosshair
         val crossColor = Color.White.copy(alpha = 0.22f)
         val cx = size.width / 2f
-        val cy = size.height / 2f
+        val cy = topInset + h / 2f
         drawLine(crossColor, Offset(cx - 16f, cy), Offset(cx + 16f, cy), 1.5.dp.toPx())
         drawLine(crossColor, Offset(cx, cy - 16f), Offset(cx, cy + 16f), 1.5.dp.toPx())
     }

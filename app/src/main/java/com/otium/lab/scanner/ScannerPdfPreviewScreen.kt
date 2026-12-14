@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
@@ -93,9 +95,12 @@ fun ScannerPdfPreviewScreen(
     var errorMsg by remember(activeUri) { mutableStateOf<String?>(null) }
     var isExportingImages by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var isRebuildingPdf by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
+    val listState = rememberLazyListState()
+    val currentPageNum by remember { derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) } }
     var pdfHandle by remember(activeUri) { mutableStateOf<SafePdfHandle?>(null) }
     val pageCache = remember(activeUri) {
         object : LruCache<Int, Bitmap>(8) {
@@ -187,36 +192,46 @@ fun ScannerPdfPreviewScreen(
                     }
                 },
                 actions = {
-                    if (pageCount > 1) {
-                        IconButton(
-                            enabled = !isRebuildingPdf,
-                            onClick = { showPageManager = true }
-                        ) {
-                            Icon(Icons.Rounded.Tune, contentDescription = "إدارة الصفحات")
-                        }
-                    }
-                    IconButton(
-                        enabled = !isExportingImages && pageCount > 0,
-                        onClick = {
-                            isExportingImages = true
-                            scope.launch {
-                                val count = PdfExporter.exportPdfAsJpegs(context, activeUri, title)
-                                isExportingImages = false
-                                Toast.makeText(
-                                    context,
-                                    if (count > 0) "تم تصدير $count صورة إلى المعرض" else "تعذر تصدير الصور",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "تصدير كصور JPEG")
-                    }
-                    IconButton(onClick = { shareOrOpenExternal(openExternal = true) }) {
-                        Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "فتح في تطبيق آخر")
-                    }
                     IconButton(onClick = { shareOrOpenExternal(openExternal = false) }) {
                         Icon(Icons.Rounded.Share, contentDescription = "مشاركة")
+                    }
+                    Box {
+                        IconButton(onClick = { showMoreMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "خيارات")
+                        }
+                        DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                            if (pageCount > 1) {
+                                DropdownMenuItem(
+                                    text = { Text("إدارة الصفحات") },
+                                    leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                    enabled = !isRebuildingPdf,
+                                    onClick = { showMoreMenu = false; showPageManager = true }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("تصدير كصور JPEG") },
+                                leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
+                                enabled = !isExportingImages && pageCount > 0,
+                                onClick = {
+                                    showMoreMenu = false
+                                    isExportingImages = true
+                                    scope.launch {
+                                        val count = PdfExporter.exportPdfAsJpegs(context, activeUri, title)
+                                        isExportingImages = false
+                                        Toast.makeText(
+                                            context,
+                                            if (count > 0) "تم تصدير $count صورة إلى المعرض" else "تعذر تصدير الصور",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("فتح في تطبيق آخر") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null) },
+                                onClick = { showMoreMenu = false; shareOrOpenExternal(openExternal = true) }
+                            )
+                        }
                     }
                 }
             )
@@ -227,57 +242,79 @@ fun ScannerPdfPreviewScreen(
                 Text(errorMsg!!, color = MaterialTheme.colorScheme.error)
             }
         } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .background(MaterialTheme.colorScheme.background)
-                    .pointerInput(activeUri) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                            zoomScale = nextScale
-                            if (nextScale > 1f) {
-                                panX = (panX + pan.x).coerceIn(-600f, 600f)
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.background)
+                        .pointerInput(activeUri) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
+                                zoomScale = nextScale
+                                if (nextScale > 1f) {
+                                    panX = (panX + pan.x).coerceIn(-600f, 600f)
+                                } else {
+                                    panX = 0f
+                                }
+                            }
+                        }
+                        .graphicsLayer(
+                            scaleX = zoomScale,
+                            scaleY = zoomScale,
+                            translationX = panX
+                        ),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 72.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(pageCount, key = { it }) { index ->
+                        val bmp by produceState<Bitmap?>(pageCache.get(index)?.takeIf { !it.isRecycled }, pdfHandle, index) {
+                            val cached = pageCache.get(index)?.takeIf { !it.isRecycled }
+                            if (cached != null) {
+                                value = cached
+                                return@produceState
+                            }
+                            val handle = pdfHandle ?: return@produceState
+                            val rendered = withContext(Dispatchers.IO) { handle.renderPage(index) }
+                            if (rendered != null) {
+                                pageCache.put(index, rendered)
+                                value = rendered
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
+                            if (bmp != null && !bmp!!.isRecycled) {
+                                Image(
+                                    bitmap = bmp!!.asImageBitmap(),
+                                    contentDescription = "الصفحة ${index + 1}",
+                                    contentScale = ContentScale.FillWidth,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
                             } else {
-                                panX = 0f
+                                Box(Modifier.fillMaxWidth().height(420.dp), contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                }
                             }
                         }
                     }
-                    .graphicsLayer(
-                        scaleX = zoomScale,
-                        scaleY = zoomScale,
-                        translationX = panX
-                    ),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(pageCount, key = { it }) { index ->
-                    val bmp by produceState<Bitmap?>(pageCache.get(index)?.takeIf { !it.isRecycled }, pdfHandle, index) {
-                        val cached = pageCache.get(index)?.takeIf { !it.isRecycled }
-                        if (cached != null) {
-                            value = cached
-                            return@produceState
-                        }
-                        val handle = pdfHandle ?: return@produceState
-                        val rendered = withContext(Dispatchers.IO) { handle.renderPage(index) }
-                        if (rendered != null) {
-                            pageCache.put(index, rendered)
-                            value = rendered
-                        }
-                    }
-                    Surface(shape = RoundedCornerShape(12.dp), color = Color.White) {
-                        if (bmp != null && !bmp!!.isRecycled) {
-                            Image(
-                                bitmap = bmp!!.asImageBitmap(),
-                                contentDescription = "الصفحة ${index + 1}",
-                                contentScale = ContentScale.FillWidth,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            Box(Modifier.fillMaxWidth().height(420.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            }
-                        }
+                }
+
+                if (pageCount > 1) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Text(
+                            text = "$currentPageNum / $pageCount",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }
