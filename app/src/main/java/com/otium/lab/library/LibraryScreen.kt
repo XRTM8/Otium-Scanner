@@ -12,11 +12,16 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.LibraryAdd
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -59,6 +64,7 @@ fun LibraryScreen(
     var selectedFilterIndex by remember { mutableIntStateOf(0) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var sortByName by remember { mutableStateOf(false) }
+    var isGridView by remember { mutableStateOf(true) }
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isMerging by remember { mutableStateOf(false) }
 
@@ -181,101 +187,153 @@ fun LibraryScreen(
             }
         }
 
-        LazyColumn(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = if (isLandscape) 32.dp else 18.dp),
-            contentPadding = PaddingValues(top = 12.dp, bottom = if (isLandscape) 24.dp else 96.dp),
+                .padding(horizontal = if (isLandscape) 32.dp else 18.dp)
+                .padding(top = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            item {
-                LibraryHeader(
-                    documentCount = documents.size,
-                    hasUpdateBadge = hasUpdateBadge,
-                    onOpenPdfPicker = { openPdfLauncher.launch(arrayOf("application/pdf")) },
-                    onOpenSettings = onOpenSettings
-                )
-            }
+            LibraryHeader(
+                documentCount = documents.size,
+                hasUpdateBadge = hasUpdateBadge,
+                onOpenPdfPicker = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                onOpenSettings = onOpenSettings
+            )
             if (documents.isNotEmpty()) {
-                item { DocumentSearchBar(query = searchQuery, onQueryChange = { searchQuery = it }) }
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                DocumentSearchBar(query = searchQuery, onQueryChange = { searchQuery = it })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        DocumentFilterChips(
+                            selectedFilterIndex = selectedFilterIndex,
+                            totalCount = documents.size,
+                            onSelectFilter = { selectedFilterIndex = it }
+                        )
+                    }
+                    if (documents.size > 1) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        ZoetPill(
+                            label = if (sortByName) "أبجدي" else "الأحدث",
+                            selected = sortByName,
+                            onClick = { sortByName = !sortByName }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { isGridView = !isGridView },
+                        modifier = Modifier.size(34.dp)
                     ) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            DocumentFilterChips(
-                                selectedFilterIndex = selectedFilterIndex,
-                                totalCount = documents.size,
-                                onSelectFilter = { selectedFilterIndex = it }
-                            )
-                        }
-                        if (documents.size > 1) {
-                            Spacer(modifier = Modifier.width(8.dp))
-                            ZoetPill(
-                                label = if (sortByName) "أبجدي" else "الأحدث",
-                                selected = sortByName,
-                                onClick = { sortByName = !sortByName }
-                            )
-                        }
+                        Icon(
+                            imageVector = if (isGridView) Icons.Rounded.ViewAgenda else Icons.Rounded.GridView,
+                            contentDescription = if (isGridView) "عرض قائمة" else "عرض شبكة",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
             if (folders.isNotEmpty()) {
-                item {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        item {
-                            ZoetPill(
-                                label = "كل المجلدات",
-                                selected = selectedFolder == null,
-                                onClick = { selectedFolder = null }
-                            )
-                        }
-                        items(folders) { folder ->
-                            val isSelectedFolder = selectedFolder == folder
-                            ZoetPill(
-                                label = folder,
-                                selected = isSelectedFolder,
-                                onClick = { selectedFolder = if (isSelectedFolder) null else folder },
-                                onLongClick = { folderToManage = folder }
-                            )
-                        }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        ZoetPill(
+                            label = "كل المجلدات",
+                            selected = selectedFolder == null,
+                            onClick = { selectedFolder = null }
+                        )
+                    }
+                    items(folders) { folder ->
+                        val isSelectedFolder = selectedFolder == folder
+                        ZoetPill(
+                            label = folder,
+                            selected = isSelectedFolder,
+                            onClick = { selectedFolder = if (isSelectedFolder) null else folder },
+                            onLongClick = { folderToManage = folder }
+                        )
                     }
                 }
             }
             if (!isInitialLoading) {
                 if (filtered.isEmpty()) {
-                    item { EmptyLibraryState(onStartScan = onStartScan, modifier = Modifier.fillParentMaxHeight(0.68f)) }
-                } else {
-                    items(filtered, key = { it.uriString }) { doc ->
-                        val isSelected = doc.uriString in selectedUris
-                        DocumentCard(
-                            doc = doc,
-                            isSelected = isSelected,
-                            onClick = {
-                                if (selectedUris.isNotEmpty()) {
-                                    selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
-                                } else {
-                                    onOpenPdf(doc.uri, doc.title)
-                                }
-                            },
-                            onLongClick = {
-                                selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
-                            },
-                            onShare = { shareDoc(doc) },
-                            onRename = { documentToRename = doc },
-                            onAssignFolder = { documentToFolder = doc },
-                            onExport = {
-                                scope.launch(Dispatchers.IO) {
-                                    val ok = documentStore.exportToDownloads(doc)
-                                    withContext(Dispatchers.Main) {
-                                        Toast.makeText(context, if (ok) "تم حفظ نسخة في التنزيلات" else "تعذر التصدير", Toast.LENGTH_SHORT).show()
+                    Box(modifier = Modifier.fillMaxSize().padding(bottom = 84.dp), contentAlignment = Alignment.Center) {
+                        EmptyLibraryState(onStartScan = onStartScan)
+                    }
+                } else if (isGridView) {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(if (isLandscape) 3 else 2),
+                        contentPadding = PaddingValues(bottom = if (isLandscape) 24.dp else 96.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        gridItems(filtered, key = { it.uriString }) { doc ->
+                            val isSelected = doc.uriString in selectedUris
+                            DocumentGridCard(
+                                doc = doc,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectedUris.isNotEmpty()) {
+                                        selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
+                                    } else {
+                                        onOpenPdf(doc.uri, doc.title)
                                     }
-                                }
-                            },
-                            onDelete = { documentToDelete = doc }
-                        )
+                                },
+                                onLongClick = {
+                                    selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
+                                },
+                                onShare = { shareDoc(doc) },
+                                onRename = { documentToRename = doc },
+                                onAssignFolder = { documentToFolder = doc },
+                                onExport = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = documentStore.exportToDownloads(doc)
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, if (ok) "تم حفظ نسخة في التنزيلات" else "تعذر التصدير", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onDelete = { documentToDelete = doc }
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = if (isLandscape) 24.dp else 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filtered, key = { it.uriString }) { doc ->
+                            val isSelected = doc.uriString in selectedUris
+                            DocumentCard(
+                                doc = doc,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectedUris.isNotEmpty()) {
+                                        selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
+                                    } else {
+                                        onOpenPdf(doc.uri, doc.title)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectedUris = if (isSelected) selectedUris - doc.uriString else selectedUris + doc.uriString
+                                },
+                                onShare = { shareDoc(doc) },
+                                onRename = { documentToRename = doc },
+                                onAssignFolder = { documentToFolder = doc },
+                                onExport = {
+                                    scope.launch(Dispatchers.IO) {
+                                        val ok = documentStore.exportToDownloads(doc)
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(context, if (ok) "تم حفظ نسخة في التنزيلات" else "تعذر التصدير", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                onDelete = { documentToDelete = doc }
+                            )
+                        }
                     }
                 }
             }

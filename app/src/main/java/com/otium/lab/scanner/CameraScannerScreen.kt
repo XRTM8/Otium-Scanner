@@ -11,10 +11,12 @@ import androidx.camera.core.*
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -27,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -113,6 +116,8 @@ fun CameraScannerScreen(
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
     var isFrameSharp by remember { mutableStateOf(true) }
     var isLowLight by remember { mutableStateOf(false) }
+    var focusRingPoint by remember { mutableStateOf<Offset?>(null) }
+    val focusRingAlpha = remember { Animatable(0f) }
     var lastAutoCaptureTime by remember { mutableLongStateOf(0L) }
     var missFrames by remember { mutableIntStateOf(0) }
     var outlierFrames by remember { mutableIntStateOf(0) }
@@ -247,11 +252,35 @@ fun CameraScannerScreen(
     ) {
         AndroidView(
             factory = {
-                installScannerTapToFocus(previewView) { camera }
+                installScannerTapToFocus(
+                    previewView = previewView,
+                    camera = { camera },
+                    onFocusTap = { x, y ->
+                        focusRingPoint = Offset(x, y)
+                        scope.launch {
+                            focusRingAlpha.snapTo(1f)
+                            focusRingAlpha.animateTo(0f, tween(700))
+                        }
+                    }
+                )
                 previewView
             },
             modifier = Modifier.fillMaxSize()
         )
+
+        focusRingPoint?.let { pt ->
+            if (focusRingAlpha.value > 0.01f) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = (26.dp.toPx()) * (0.85f + 0.25f * focusRingAlpha.value)
+                    drawCircle(
+                        color = Color.White.copy(alpha = focusRingAlpha.value),
+                        radius = radius,
+                        center = pt,
+                        style = Stroke(width = 2.dp.toPx())
+                    )
+                }
+            }
+        }
 
         ScannerViewfinder(
             primaryColor = primaryColor,

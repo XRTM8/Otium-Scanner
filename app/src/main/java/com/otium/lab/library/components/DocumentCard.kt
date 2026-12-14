@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.lab.library.StoredDocument
@@ -49,19 +50,10 @@ fun DocumentCard(
     val dateStr = remember(doc.timestamp) {
         SimpleDateFormat("dd MMM yyyy · hh:mm a", Locale.getDefault()).format(Date(doc.timestamp))
     }
-    val sizeStr = remember(doc.uriString) {
-        if (doc.uri.scheme == "file") {
-            val bytes = File(doc.uri.path ?: "").takeIf { it.exists() }?.length() ?: 0L
-            when {
-                bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-                bytes > 0L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
-                else -> ""
-            }
-        } else ""
-    }
+    val sizeStr = remember(doc.uriString) { formatDocSize(doc) }
 
     LaunchedEffect(doc.uriString) {
-        thumbnail = PdfThumbnailLoader.loadThumbnail(context, doc.uri, targetWidth = 180)
+        thumbnail = PdfThumbnailLoader.loadThumbnail(context, doc.uri, targetWidth = 220)
     }
 
     Surface(
@@ -81,11 +73,11 @@ fun DocumentCard(
         ) {
             Box(
                 modifier = Modifier
-                    .width(44.dp)
-                    .height(58.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .width(52.dp)
+                    .height(70.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp)),
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 val thumb = thumbnail
@@ -114,7 +106,8 @@ fun DocumentCard(
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -136,7 +129,9 @@ fun DocumentCard(
                             text = " · ${doc.folder}",
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -144,26 +139,168 @@ fun DocumentCard(
                 Text(
                     text = if (sizeStr.isNotEmpty()) "$sizeStr · $dateStr" else dateStr,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
-            Box {
-                IconButton(onClick = { showMenu = true }) {
+            DocumentActionMenu(
+                expanded = showMenu,
+                onOpen = { showMenu = true },
+                onDismiss = { showMenu = false },
+                onShare = onShare,
+                onRename = onRename,
+                onAssignFolder = onAssignFolder,
+                onExport = onExport,
+                onDelete = onDelete
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DocumentGridCard(
+    doc: StoredDocument,
+    isSelected: Boolean = false,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit = {},
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onAssignFolder: () -> Unit = {},
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    var showMenu by remember { mutableStateOf(false) }
+    var thumbnail by remember(doc.uriString) { mutableStateOf<Bitmap?>(null) }
+    val sizeStr = remember(doc.uriString) { formatDocSize(doc) }
+
+    LaunchedEffect(doc.uriString) {
+        thumbnail = PdfThumbnailLoader.loadThumbnail(context, doc.uri, targetWidth = 300)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(
+            width = if (isSelected) 1.5.dp else 1.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(0.76f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                val thumb = thumbnail
+                if (thumb != null && !thumb.isRecycled) {
+                    Image(
+                        bitmap = thumb.asImageBitmap(),
+                        contentDescription = doc.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
                     Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "خيارات",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        imageVector = if (doc.isScanned) Icons.Rounded.CameraAlt else Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
-                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                    DropdownMenuItem(text = { Text("مشاركة") }, onClick = { showMenu = false; onShare() }, leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) })
-                    DropdownMenuItem(text = { Text("تعديل الاسم") }, onClick = { showMenu = false; onRename() }, leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) })
-                    DropdownMenuItem(text = { Text("تعيين مجلد") }, onClick = { showMenu = false; onAssignFolder() }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) })
-                    DropdownMenuItem(text = { Text("حفظ في التنزيلات") }, onClick = { showMenu = false; onExport() }, leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) })
-                    DropdownMenuItem(text = { Text("حذف", color = MaterialTheme.colorScheme.error) }, onClick = { showMenu = false; onDelete() }, leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = doc.title,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val meta = buildList {
+                        add(if (doc.isScanned) "ممسوح" else "PDF")
+                        if (doc.totalPages > 0) add("${doc.totalPages} ص")
+                        if (sizeStr.isNotEmpty()) add(sizeStr)
+                    }.joinToString(" · ")
+                    Text(
+                        text = meta,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
+                DocumentActionMenu(
+                    expanded = showMenu,
+                    onOpen = { showMenu = true },
+                    onDismiss = { showMenu = false },
+                    onShare = onShare,
+                    onRename = onRename,
+                    onAssignFolder = onAssignFolder,
+                    onExport = onExport,
+                    onDelete = onDelete
+                )
             }
         }
+    }
+}
+
+@Composable
+private fun DocumentActionMenu(
+    expanded: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+    onShare: () -> Unit,
+    onRename: () -> Unit,
+    onAssignFolder: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Box {
+        IconButton(onClick = onOpen, modifier = Modifier.size(32.dp)) {
+            Icon(
+                Icons.Rounded.MoreVert,
+                contentDescription = "خيارات",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            DropdownMenuItem(text = { Text("مشاركة") }, onClick = { onDismiss(); onShare() }, leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) })
+            DropdownMenuItem(text = { Text("تعديل الاسم") }, onClick = { onDismiss(); onRename() }, leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) })
+            DropdownMenuItem(text = { Text("تعيين مجلد") }, onClick = { onDismiss(); onAssignFolder() }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) })
+            DropdownMenuItem(text = { Text("حفظ في التنزيلات") }, onClick = { onDismiss(); onExport() }, leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) })
+            DropdownMenuItem(text = { Text("حذف", color = MaterialTheme.colorScheme.error) }, onClick = { onDismiss(); onDelete() }, leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error) })
+        }
+    }
+}
+
+private fun formatDocSize(doc: StoredDocument): String {
+    if (doc.uri.scheme != "file") return ""
+    val bytes = File(doc.uri.path ?: "").takeIf { it.exists() }?.length() ?: 0L
+    return when {
+        bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+        bytes > 0L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+        else -> ""
     }
 }
