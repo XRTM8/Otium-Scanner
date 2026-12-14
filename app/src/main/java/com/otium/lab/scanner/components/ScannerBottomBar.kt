@@ -35,71 +35,72 @@ fun ScannerBottomBar(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Pick from Gallery
         IconButton(
             onClick = onOpenGallery,
             modifier = Modifier
-                .size(54.dp)
-                .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                .border(1.dp, Color.White.copy(alpha = 0.2f), CircleShape)
+                .size(52.dp)
+                .background(Color.Black.copy(alpha = 0.65f), CircleShape)
+                .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
         ) {
             Icon(
                 Icons.Rounded.PhotoLibrary,
                 contentDescription = "معرض الصور",
                 tint = Color.White,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
 
-        // Dual-Ring Optical Shutter Button
-        Button(
-            onClick = {
-                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                onCapture()
-            },
-            enabled = !isCapturing,
-            shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-            contentPadding = PaddingValues(0.dp),
+        // High-contrast Dual-Ring Shutter Button (visible over both white paper and dark surfaces)
+        Box(
             modifier = Modifier
-                .size(80.dp)
-                .border(4.dp, Color.White, CircleShape)
+                .size(82.dp)
+                .background(Color.Black.copy(alpha = 0.48f), CircleShape)
+                .border(3.5.dp, Color.White, CircleShape),
+            contentAlignment = Alignment.Center
         ) {
-            if (isCapturing) {
-                CircularProgressIndicator(
-                    color = primaryColor,
-                    modifier = Modifier.size(36.dp),
-                    strokeWidth = 3.5.dp
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(62.dp)
-                        .background(primaryColor, CircleShape)
-                )
+            Button(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCapture()
+                },
+                enabled = !isCapturing,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color.White,
+                    disabledContainerColor = Color.White.copy(alpha = 0.45f)
+                ),
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.size(64.dp)
+            ) {
+                if (isCapturing) {
+                    CircularProgressIndicator(
+                        color = Color.Black,
+                        modifier = Modifier.size(28.dp),
+                        strokeWidth = 3.dp
+                    )
+                }
             }
         }
 
-        // Finish batch button (Active if at least 1 page already captured)
         if (pageCount > 0) {
             Button(
                 onClick = onFinishBatch,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                colors = ButtonDefaults.buttonColors(containerColor = Color.White),
                 contentPadding = PaddingValues(0.dp),
                 modifier = Modifier
-                    .size(54.dp)
-                    .border(2.dp, Color.White.copy(alpha = 0.4f), CircleShape)
+                    .size(52.dp)
+                    .border(2.dp, Color.Black.copy(alpha = 0.35f), CircleShape)
             ) {
                 Icon(
                     Icons.Rounded.Check,
                     contentDescription = "إنهاء وحفظ",
-                    tint = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.size(28.dp)
+                    tint = Color.Black,
+                    modifier = Modifier.size(26.dp)
                 )
             }
         } else {
-            Spacer(modifier = Modifier.size(54.dp))
+            Spacer(modifier = Modifier.size(52.dp))
         }
     }
 }

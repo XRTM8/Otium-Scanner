@@ -1,5 +1,6 @@
 package com.otium.lab.scanner.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,39 +25,39 @@ fun CropBottomActionBar(
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 6.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             OutlinedButton(
                 onClick = onAutoDetect,
                 enabled = !isProcessing,
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("كشف الحدود", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("تلقائي", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
 
             OutlinedButton(
                 onClick = onResetFull,
                 enabled = !isProcessing,
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Rounded.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("كامل الإطار", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text("الكل", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
 
             Button(
@@ -64,8 +65,8 @@ fun CropBottomActionBar(
                 enabled = !isProcessing,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier = Modifier.weight(1.2f)
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                modifier = Modifier.weight(1.3f)
             ) {
                 Icon(
                     Icons.Rounded.Crop,
@@ -75,7 +76,9 @@ fun CropBottomActionBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    "قص الصفحة",
+                    text = "قص الصفحة",
+                    maxLines = 1,
+                    softWrap = false,
                     color = MaterialTheme.colorScheme.onPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 12.sp

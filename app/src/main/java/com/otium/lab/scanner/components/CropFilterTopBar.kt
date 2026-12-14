@@ -31,7 +31,7 @@ fun CropFilterTopBar(
                 Text(
                     text = if (isCropping) "اسحب المقابض لتطابق حدود الصفحة" else "الصفحة $pageNumber",
                     fontSize = 12.sp,
-                    color = Color.Gray
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         },

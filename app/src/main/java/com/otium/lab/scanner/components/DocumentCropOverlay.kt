@@ -84,12 +84,13 @@ fun DocumentCropOverlay(
         }
         drawPath(polyPath, color = primaryColor, style = Stroke(width = 3.dp.toPx()))
 
-        val handleRadius = 14.dp.toPx()
+        val handleRadius = 11.dp.toPx()
         pts.forEachIndexed { index, pt ->
             val isSelected = index == activeHandle
-            val r = if (isSelected) handleRadius * 1.3f else handleRadius
-            drawCircle(color = Color.White, radius = r, center = pt)
-            drawCircle(color = primaryColor, radius = r - 3.dp.toPx(), center = pt)
+            val r = if (isSelected) handleRadius * 1.25f else handleRadius
+            drawCircle(color = Color.Black.copy(alpha = 0.35f), radius = r, center = pt)
+            drawCircle(color = Color.White, radius = r, center = pt, style = Stroke(width = 2.5.dp.toPx()))
+            drawCircle(color = primaryColor, radius = 3.dp.toPx(), center = pt)
         }
 
         if (activeHandle != -1 && previewBitmap != null && !previewBitmap.isRecycled) {

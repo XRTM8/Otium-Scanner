@@ -142,13 +142,18 @@ object ScanFilterEngine {
                 val maxC = max(nr, max(ng, nb))
                 val chroma = maxC - minC
 
-                out[rowOff + x] = if (minC > 210f && chroma < 28f) {
+                out[rowOff + x] = if (minC > 205f && chroma < 30f) {
                     (a shl 24) or 0x00FFFFFF
                 } else {
                     val luma = 0.299f * nr + 0.587f * ng + 0.114f * nb
-                    val contrastLuma = if (luma < 175f) (luma * 0.90f).coerceIn(0f, 255f) else luma
+                    // Smooth ink deepening without crushing mid-tone illustrations
+                    val contrastLuma = when {
+                        luma < 110f -> (luma * 0.85f).coerceIn(0f, 255f)
+                        luma < 185f -> (luma * 0.94f).coerceIn(0f, 255f)
+                        else -> luma
+                    }
                     val deltaL = contrastLuma - luma
-                    val sat = 1.25f
+                    val sat = 1.22f
                     val fr = (contrastLuma + (nr - luma) * sat + deltaL * 0.2f).roundToInt().coerceIn(0, 255)
                     val fg = (contrastLuma + (ng - luma) * sat + deltaL * 0.2f).roundToInt().coerceIn(0, 255)
                     val fb = (contrastLuma + (nb - luma) * sat + deltaL * 0.2f).roundToInt().coerceIn(0, 255)

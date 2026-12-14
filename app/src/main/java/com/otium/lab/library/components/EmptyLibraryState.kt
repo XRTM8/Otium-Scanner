@@ -1,5 +1,6 @@
 package com.otium.lab.library.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -17,11 +18,12 @@ fun EmptyLibraryState(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 24.dp)
+            .padding(vertical = 20.dp)
     ) {
         Column(
             modifier = Modifier.padding(32.dp),
@@ -30,13 +32,22 @@ fun EmptyLibraryState(
             Icon(
                 Icons.Rounded.FolderOpen,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                modifier = Modifier.size(54.dp)
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                modifier = Modifier.size(48.dp)
             )
             Spacer(modifier = Modifier.height(12.dp))
-            Text("لا توجد مستندات بعد", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Text(
+                text = "لا توجد مستندات بعد",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Spacer(modifier = Modifier.height(6.dp))
-            Text("اضغط على زر (فتح ملف PDF) أو افتح الكاميرا للمسح", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = "اضغط «مسح ضوئي» بالأسفل أو «فتح PDF» بالأعلى",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
