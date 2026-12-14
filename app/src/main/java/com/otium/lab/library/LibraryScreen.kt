@@ -1,24 +1,25 @@
 package com.otium.lab.library
 
-import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.LibraryAdd
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -33,11 +34,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
     documentStore: DocumentStore,
+    hasUpdateBadge: Boolean = false,
     onOpenPdf: (Uri, String) -> Unit,
-    onNavigateToScanner: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -48,6 +51,7 @@ fun LibraryScreen(
     var documentToRename by remember { mutableStateOf<StoredDocument?>(null) }
     var documentToFolder by remember { mutableStateOf<StoredDocument?>(null) }
     var documentToDelete by remember { mutableStateOf<StoredDocument?>(null) }
+    var folderToManage by remember { mutableStateOf<String?>(null) }
     var isInitialLoading by remember { mutableStateOf(true) }
     var selectedFilterIndex by remember { mutableIntStateOf(0) }
     var selectedFolder by remember { mutableStateOf<String?>(null) }
@@ -65,9 +69,12 @@ fun LibraryScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch(Dispatchers.IO) {
-                try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Exception) {}
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
                 val resolvedTitle = DocumentStore.resolveDisplayName(context, uri)
-                documentStore.addOrUpdateDocument(uri, resolvedTitle, isScanned = false)
+                val pages = PdfExporter.countPdfPages(context, uri)
+                documentStore.addOrUpdateDocument(uri, resolvedTitle, isScanned = false, total = pages)
                 val updated = documentStore.getDocuments()
                 withContext(Dispatchers.Main) { documents = updated; onOpenPdf(uri, resolvedTitle) }
             }
@@ -75,10 +82,13 @@ fun LibraryScreen(
     }
 
     val folders = remember(documents) { documents.map { it.folder }.filter { it.isNotBlank() }.distinct().sorted() }
-    val mostRecent = documents.firstOrNull()
     val filtered = documents
         .filter { doc ->
-            val matchesCategory = when (selectedFilterIndex) { 1 -> doc.isScanned; 2 -> !doc.isScanned; else -> true }
+            val matchesCategory = when (selectedFilterIndex) {
+                1 -> doc.isScanned
+                2 -> !doc.isScanned
+                else -> true
+            }
             val matchesFolder = selectedFolder == null || doc.folder == selectedFolder
             val matchesSearch = if (searchQuery.isBlank()) true else doc.title.contains(searchQuery.trim(), ignoreCase = true)
             matchesCategory && matchesFolder && matchesSearch
@@ -106,113 +116,105 @@ fun LibraryScreen(
         }
     }
 
-    Scaffold(
-        topBar = {
-            if (selectedUris.isNotEmpty()) {
-                Surface(tonalElevation = 4.dp, color = MaterialTheme.colorScheme.primaryContainer) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = { selectedUris = emptySet() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "إلغاء التحديد")
-                        }
-                        Text("${selectedUris.size} محدد", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        if (selectedUris.size >= 2) {
-                            TextButton(
-                                enabled = !isMerging,
-                                onClick = {
-                                    val targets = documents.filter { it.uriString in selectedUris }
-                                    isMerging = true
-                                    scope.launch {
-                                        try {
-                                            val merged = PdfExporter.mergePdfUris(context, targets.map { it.uri })
-                                            val mergedUri = Uri.fromFile(merged)
-                                            withContext(Dispatchers.IO) {
-                                                documentStore.addOrUpdateDocument(mergedUri, merged.nameWithoutExtension, isScanned = true)
-                                            }
-                                            val updated = withContext(Dispatchers.IO) { documentStore.getDocuments() }
-                                            documents = updated
-                                            selectedUris = emptySet()
-                                            Toast.makeText(context, "تم دمج الملفات بنجاح", Toast.LENGTH_SHORT).show()
-                                        } catch (t: Throwable) {
-                                            Toast.makeText(context, "تعذر الدمج: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
-                                        } finally {
-                                            isMerging = false
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (selectedUris.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = { selectedUris = emptySet() }) {
+                        Icon(Icons.Rounded.Close, contentDescription = "إلغاء التحديد")
+                    }
+                    Text("${selectedUris.size} محدد", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    if (selectedUris.size >= 2) {
+                        TextButton(
+                            enabled = !isMerging,
+                            onClick = {
+                                val targets = documents.filter { it.uriString in selectedUris }
+                                isMerging = true
+                                scope.launch {
+                                    try {
+                                        val merged = PdfExporter.mergePdfUris(context, targets.map { it.uri })
+                                        val mergedUri = Uri.fromFile(merged)
+                                        withContext(Dispatchers.IO) {
+                                            val pages = PdfExporter.countPdfPages(context, mergedUri)
+                                            documentStore.addOrUpdateDocument(mergedUri, merged.nameWithoutExtension, isScanned = true, total = pages)
                                         }
+                                        val updated = withContext(Dispatchers.IO) { documentStore.getDocuments() }
+                                        documents = updated
+                                        selectedUris = emptySet()
+                                        Toast.makeText(context, "تم دمج الملفات بنجاح", Toast.LENGTH_SHORT).show()
+                                    } catch (t: Throwable) {
+                                        Toast.makeText(context, "تعذر الدمج: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
+                                    } finally {
+                                        isMerging = false
                                     }
                                 }
-                            ) {
-                                Icon(Icons.Rounded.LibraryAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("دمج PDF")
                             }
+                        ) {
+                            Icon(Icons.Rounded.LibraryAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("دمج PDF")
                         }
-                        IconButton(onClick = {
-                            val targets = documents.filter { it.uriString in selectedUris }
-                            selectedUris = emptySet()
-                            scope.launch(Dispatchers.IO) {
-                                targets.forEach { documentStore.deleteDocument(it) }
-                                val updated = documentStore.getDocuments()
-                                withContext(Dispatchers.Main) { documents = updated }
-                            }
-                        }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "حذف المحدد")
+                    }
+                    IconButton(onClick = {
+                        val targets = documents.filter { it.uriString in selectedUris }
+                        selectedUris = emptySet()
+                        scope.launch(Dispatchers.IO) {
+                            targets.forEach { documentStore.deleteDocument(it) }
+                            val updated = documentStore.getDocuments()
+                            withContext(Dispatchers.Main) { documents = updated }
                         }
+                    }) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "حذف المحدد", tint = MaterialTheme.colorScheme.error)
                     }
                 }
             }
-        },
-        floatingActionButton = {
-            if (!isLandscape) {
-                ExtendedFloatingActionButton(
-                    onClick = onNavigateToScanner,
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary,
-                    shape = RoundedCornerShape(16.dp),
-                    icon = { Icon(Icons.Rounded.CameraAlt, contentDescription = null) },
-                    text = { Text("مسح مستند", fontWeight = FontWeight.Bold, fontSize = 13.sp) },
-                    modifier = Modifier.height(50.dp)
-                )
-            }
         }
-    ) { paddingValues ->
+
         LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(paddingValues).padding(horizontal = if (isLandscape) 32.dp else 20.dp),
-            contentPadding = PaddingValues(top = 16.dp, bottom = if (isLandscape) 24.dp else 90.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isLandscape) 32.dp else 18.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = if (isLandscape) 24.dp else 96.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
                 LibraryHeader(
                     documentCount = documents.size,
-                    isLandscape = isLandscape,
-                    onOpenPdfPicker = { openPdfLauncher.launch(arrayOf("application/pdf")) }
+                    hasUpdateBadge = hasUpdateBadge,
+                    onOpenPdfPicker = { openPdfLauncher.launch(arrayOf("application/pdf")) },
+                    onOpenSettings = onOpenSettings
                 )
             }
             if (documents.isNotEmpty()) {
                 item { DocumentSearchBar(query = searchQuery, onQueryChange = { searchQuery = it }) }
-            }
-            if (mostRecent != null && selectedFilterIndex == 0 && searchQuery.isBlank()) {
-                item { ContinueReadingHero(mostRecent = mostRecent, onOpenPdf = { doc -> onOpenPdf(doc.uri, doc.title) }) }
-            }
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        DocumentFilterChips(
-                            selectedFilterIndex = selectedFilterIndex,
-                            totalCount = documents.size,
-                            onSelectFilter = { selectedFilterIndex = it }
-                        )
-                    }
-                    if (documents.size > 1) {
-                        FilterChip(
-                            selected = sortByName,
-                            onClick = { sortByName = !sortByName },
-                            label = { Text(if (sortByName) "أبجدي" else "الأحدث", fontSize = 12.sp) }
-                        )
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            DocumentFilterChips(
+                                selectedFilterIndex = selectedFilterIndex,
+                                totalCount = documents.size,
+                                onSelectFilter = { selectedFilterIndex = it }
+                            )
+                        }
+                        if (documents.size > 1) {
+                            FilterChip(
+                                selected = sortByName,
+                                onClick = { sortByName = !sortByName },
+                                label = { Text(if (sortByName) "أبجدي" else "الأحدث", fontSize = 12.sp) }
+                            )
+                        }
                     }
                 }
             }
@@ -227,11 +229,26 @@ fun LibraryScreen(
                             )
                         }
                         items(folders) { folder ->
-                            FilterChip(
-                                selected = selectedFolder == folder,
-                                onClick = { selectedFolder = if (selectedFolder == folder) null else folder },
-                                label = { Text(folder, fontSize = 12.sp) }
-                            )
+                            val isSelectedFolder = selectedFolder == folder
+                            Surface(
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                                color = if (isSelectedFolder) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelectedFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                                ),
+                                modifier = Modifier.combinedClickable(
+                                    onClick = { selectedFolder = if (isSelectedFolder) null else folder },
+                                    onLongClick = { folderToManage = folder }
+                                )
+                            ) {
+                                Text(
+                                    text = folder,
+                                    fontSize = 12.sp,
+                                    color = if (isSelectedFolder) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -272,54 +289,102 @@ fun LibraryScreen(
                 }
             }
         }
+    }
 
-        if (documentToRename != null) {
-            DocumentRenameDialog(
-                initialTitle = documentToRename!!.title,
-                onConfirm = { newTitle ->
-                    val doc = documentToRename!!
-                    documentToRename = null
-                    scope.launch(Dispatchers.IO) {
-                        documentStore.renameDocument(doc, newTitle)
-                        val updated = documentStore.getDocuments()
-                        withContext(Dispatchers.Main) { documents = updated }
-                    }
-                },
-                onDismiss = { documentToRename = null }
-            )
-        }
+    if (documentToRename != null) {
+        DocumentRenameDialog(
+            initialTitle = documentToRename!!.title,
+            onConfirm = { newTitle ->
+                val doc = documentToRename!!
+                documentToRename = null
+                scope.launch(Dispatchers.IO) {
+                    documentStore.renameDocument(doc, newTitle)
+                    val updated = documentStore.getDocuments()
+                    withContext(Dispatchers.Main) { documents = updated }
+                }
+            },
+            onDismiss = { documentToRename = null }
+        )
+    }
 
-        if (documentToFolder != null) {
-            DocumentFolderDialog(
-                initialFolder = documentToFolder!!.folder,
-                existingFolders = folders,
-                onConfirm = { newFolder ->
-                    val doc = documentToFolder!!
-                    documentToFolder = null
-                    scope.launch(Dispatchers.IO) {
-                        documentStore.updateFolder(doc.uri, newFolder)
-                        val updated = documentStore.getDocuments()
-                        withContext(Dispatchers.Main) { documents = updated }
-                    }
-                },
-                onDismiss = { documentToFolder = null }
-            )
-        }
+    if (documentToFolder != null) {
+        DocumentFolderDialog(
+            initialFolder = documentToFolder!!.folder,
+            existingFolders = folders,
+            onConfirm = { newFolder ->
+                val doc = documentToFolder!!
+                documentToFolder = null
+                scope.launch(Dispatchers.IO) {
+                    documentStore.updateFolder(doc.uri, newFolder)
+                    val updated = documentStore.getDocuments()
+                    withContext(Dispatchers.Main) { documents = updated }
+                }
+            },
+            onDismiss = { documentToFolder = null }
+        )
+    }
 
-        if (documentToDelete != null) {
-            DocumentDeleteDialog(
-                documentTitle = documentToDelete!!.title,
-                onConfirm = {
-                    val doc = documentToDelete!!
-                    documentToDelete = null
-                    scope.launch(Dispatchers.IO) {
-                        documentStore.deleteDocument(doc)
-                        val updated = documentStore.getDocuments()
-                        withContext(Dispatchers.Main) { documents = updated }
+    if (documentToDelete != null) {
+        DocumentDeleteDialog(
+            documentTitle = documentToDelete!!.title,
+            onConfirm = {
+                val doc = documentToDelete!!
+                documentToDelete = null
+                scope.launch(Dispatchers.IO) {
+                    documentStore.deleteDocument(doc)
+                    val updated = documentStore.getDocuments()
+                    withContext(Dispatchers.Main) { documents = updated }
+                }
+            },
+            onDismiss = { documentToDelete = null }
+        )
+    }
+
+    folderToManage?.let { folderName ->
+        var newFolderName by remember(folderName) { mutableStateOf(folderName) }
+        AlertDialog(
+            onDismissRequest = { folderToManage = null },
+            title = { Text("إدارة المجلد", fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = newFolderName,
+                    onValueChange = { newFolderName = it },
+                    label = { Text("اسم المجلد") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val target = folderName
+                    val renamed = newFolderName.trim()
+                    folderToManage = null
+                    if (renamed.isNotBlank() && renamed != target) {
+                        scope.launch(Dispatchers.IO) {
+                            documentStore.renameFolder(target, renamed)
+                            val updated = documentStore.getDocuments()
+                            withContext(Dispatchers.Main) {
+                                if (selectedFolder == target) selectedFolder = renamed
+                                documents = updated
+                            }
+                        }
                     }
-                },
-                onDismiss = { documentToDelete = null }
-            )
-        }
+                }) { Text("حفظ الاسم") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val target = folderName
+                    folderToManage = null
+                    scope.launch(Dispatchers.IO) {
+                        documentStore.deleteFolder(target)
+                        val updated = documentStore.getDocuments()
+                        withContext(Dispatchers.Main) {
+                            if (selectedFolder == target) selectedFolder = null
+                            documents = updated
+                        }
+                    }
+                }) { Text("إزالة المجلد", color = MaterialTheme.colorScheme.error) }
+            }
+        )
     }
 }

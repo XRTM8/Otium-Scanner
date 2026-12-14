@@ -90,7 +90,7 @@ fun CropAndFilterScreen(
         }
     ) { paddingValues ->
         Box(
-            modifier = Modifier.fillMaxSize().padding(paddingValues).background(Color(0xFF0B111E)).padding(16.dp),
+            modifier = Modifier.fillMaxSize().padding(paddingValues).background(MaterialTheme.colorScheme.background).padding(16.dp),
             contentAlignment = Alignment.Center
         ) {
             val bmpToShow = if (state.isCropping) state.previewRawBitmap else state.displayedBitmap

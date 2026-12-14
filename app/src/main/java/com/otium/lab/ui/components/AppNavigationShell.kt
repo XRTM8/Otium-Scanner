@@ -1,13 +1,18 @@
 package com.otium.lab.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -15,8 +20,7 @@ import androidx.compose.ui.unit.sp
 
 enum class AppDestination(val labelAr: String, val icon: ImageVector) {
     LIBRARY("المكتبة", Icons.Rounded.FolderOpen),
-    SCANNER("الماسح", Icons.Rounded.CameraAlt),
-    SETTINGS("الإعدادات", Icons.Rounded.Settings)
+    SCANNER("مسح ضوئي", Icons.Rounded.CameraAlt)
 }
 
 @Composable
@@ -27,7 +31,12 @@ fun AppNavigationShell(
     content: @Composable () -> Unit
 ) {
     if (isLandscape) {
-        Row(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
             NavigationRail(
                 containerColor = MaterialTheme.colorScheme.surface,
                 header = { Spacer(modifier = Modifier.height(6.dp)) }
@@ -48,9 +57,9 @@ fun AppNavigationShell(
                             )
                         },
                         colors = NavigationRailItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
+                            selectedIconColor = MaterialTheme.colorScheme.onPrimary,
                             selectedTextColor = MaterialTheme.colorScheme.primary,
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                            indicatorColor = MaterialTheme.colorScheme.primary,
                             unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                             unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -60,40 +69,76 @@ fun AppNavigationShell(
             Box(modifier = Modifier.weight(1f).fillMaxHeight()) { content() }
         }
     } else {
-        Scaffold(
-            bottomBar = {
-                NavigationBar(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 6.dp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+        ) {
+            content()
+
+            FloatingNavBar(
+                currentDestination = currentDestination,
+                onSelectDestination = onSelectDestination,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FloatingNavBar(
+    currentDestination: AppDestination,
+    onSelectDestination: (AppDestination) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(30.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        shadowElevation = 8.dp,
+        modifier = modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 36.dp, vertical = 12.dp)
+            .fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppDestination.entries.forEach { destination ->
+                val selected = currentDestination == destination
+                Surface(
+                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .clickable { onSelectDestination(destination) }
                 ) {
-                    AppDestination.entries.forEach { destination ->
-                        val isSelected = currentDestination == destination
-                        NavigationBarItem(
-                            selected = isSelected,
-                            onClick = { onSelectDestination(destination) },
-                            icon = {
-                                Icon(destination.icon, contentDescription = destination.labelAr, modifier = Modifier.size(24.dp))
-                            },
-                            label = {
-                                Text(
-                                    destination.labelAr,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    fontSize = 12.sp
-                                )
-                            },
-                            colors = NavigationBarItemDefaults.colors(
-                                selectedIconColor = MaterialTheme.colorScheme.primary,
-                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                    Row(
+                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = destination.icon,
+                            contentDescription = destination.labelAr,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = destination.labelAr,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
             }
-        ) { paddingValues ->
-            Box(modifier = Modifier.fillMaxSize().padding(paddingValues)) { content() }
         }
     }
 }

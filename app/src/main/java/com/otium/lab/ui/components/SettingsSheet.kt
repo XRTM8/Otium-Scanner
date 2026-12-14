@@ -1,0 +1,276 @@
+package com.otium.lab.ui.components
+
+import android.os.Build
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.otium.lab.BuildConfig
+import com.otium.lab.library.DocumentStore
+import com.otium.lab.ui.theme.AppThemeMode
+import com.otium.lab.ui.theme.ThemePreferences
+import com.otium.lab.update.UpdateManager
+import com.otium.lab.update.UpdateState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsSheet(
+    themePreferences: ThemePreferences,
+    documentStore: DocumentStore,
+    updateState: UpdateState,
+    onCheckUpdates: () -> Unit,
+    onDownloadUpdate: (com.otium.lab.update.UpdateInfo) -> Unit,
+    onInstallUpdate: (java.io.File) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val currentTheme = themePreferences.currentTheme.value
+    var storageBytes by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        storageBytes = withContext(Dispatchers.IO) { documentStore.getStorageUsageBytes() }
+    }
+
+    val formattedStorage = remember(storageBytes) {
+        if (storageBytes > 1024 * 1024) {
+            String.format(Locale.US, "%.1f MB", storageBytes / (1024.0 * 1024.0))
+        } else {
+            String.format(Locale.US, "%.1f KB", storageBytes / 1024.0)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "الإعدادات",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            // Update card
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text("تحديثات التطبيق", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = "الإصدار الحالي: v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (updateState is UpdateState.Available) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primary,
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = "v${updateState.update.version}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    when (updateState) {
+                        is UpdateState.Checking -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("جارٍ الفحص...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        is UpdateState.Available -> {
+                            if (updateState.update.notes.isNotBlank()) {
+                                Text(
+                                    text = updateState.update.notes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { onDownloadUpdate(updateState.update) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("تنزيل وتثبيت", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        is UpdateState.Downloading -> {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "جارٍ التنزيل ${updateState.downloadedMb} / ${updateState.totalMb} MB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                LinearProgressIndicator(
+                                    progress = { updateState.progress },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                        is UpdateState.ReadyToInstall -> {
+                            Button(
+                                onClick = { onInstallUpdate(updateState.file) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("تثبيت الآن", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        is UpdateState.UpToDate -> {
+                            Text(
+                                text = "أنت تستخدم أحدث إصدار",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                                Text("إعادة الفحص")
+                            }
+                        }
+                        is UpdateState.Error -> {
+                            Text(
+                                text = updateState.message,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                                Text("إعادة المحاولة")
+                            }
+                        }
+                        UpdateState.Idle -> {
+                            Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
+                                Text("التحقق من التحديثات", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Preferences & Storage card
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    SettingsRow(
+                        icon = Icons.Rounded.Palette,
+                        title = "المظهر",
+                        subtitle = currentTheme.labelAr,
+                        onClick = {
+                            val next = if (currentTheme == AppThemeMode.AMOLED) AppThemeMode.LIGHT else AppThemeMode.AMOLED
+                            themePreferences.setTheme(next)
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    SettingsRow(
+                        icon = Icons.Rounded.CleaningServices,
+                        title = "تنظيف الذاكرة المؤقتة",
+                        subtitle = "المساحة المستخدمة: $formattedStorage",
+                        onClick = {
+                            scope.launch {
+                                val updated = withContext(Dispatchers.IO) {
+                                    documentStore.clearTemporaryCache()
+                                    documentStore.getStorageUsageBytes()
+                                }
+                                storageBytes = updated
+                                Toast.makeText(context, "تم تفريغ الذاكرة المؤقتة", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    SettingsRow(
+                        icon = Icons.Rounded.Info,
+                        title = "عن Otium Scanner",
+                        subtitle = "محرك Kotlin + Skia محلي 100% · ${Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM64"}",
+                        onClick = {}
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun SettingsRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

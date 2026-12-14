@@ -94,7 +94,7 @@ fun ScannerBottomBar(
                 Icon(
                     Icons.Rounded.Check,
                     contentDescription = "إنهاء وحفظ",
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(28.dp)
                 )
             }

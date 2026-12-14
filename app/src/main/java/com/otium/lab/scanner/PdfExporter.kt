@@ -215,4 +215,81 @@ object PdfExporter {
             if (stagingFile.exists()) stagingFile.delete()
         }
     }
+
+    fun countPdfPages(context: Context, uri: Uri): Int {
+        return runCatching {
+            val pfd = if (uri.scheme == "file") {
+                ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
+            } else {
+                context.contentResolver.openFileDescriptor(uri, "r")
+            } ?: return 0
+            pfd.use { fd -> PdfRenderer(fd).use { it.pageCount } }
+        }.getOrDefault(0)
+    }
+
+    suspend fun exportPdfAsJpegs(
+        context: Context,
+        uri: Uri,
+        title: String
+    ): Int = withContext(Dispatchers.IO) {
+        val safeFolder = title.replace(Regex("[^a-zA-Z0-9_\\-\\u0600-\\u06FF]"), "_").ifBlank { "document" }
+        val pfd = if (uri.scheme == "file") {
+            ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
+        } else {
+            context.contentResolver.openFileDescriptor(uri, "r")
+        } ?: return@withContext 0
+
+        var exported = 0
+        pfd.use { fd ->
+            PdfRenderer(fd).use { renderer ->
+                for (i in 0 until renderer.pageCount) {
+                    val page = renderer.openPage(i)
+                    val bmp = try {
+                        val targetW = 1600
+                        val targetH = (targetW * (page.height.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(100)
+                        Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888).apply {
+                            eraseColor(Color.WHITE)
+                            page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        }
+                    } finally {
+                        page.close()
+                    }
+                    try {
+                        val fileName = "${safeFolder}_p${(i + 1).toString().padStart(3, '0')}.jpg"
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                            val values = android.content.ContentValues().apply {
+                                put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+                                put(
+                                    android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                                    "${android.os.Environment.DIRECTORY_PICTURES}/Otium Scanner/$safeFolder"
+                                )
+                            }
+                            val resolver = context.contentResolver
+                            val dest = resolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            if (dest != null) {
+                                resolver.openOutputStream(dest)?.use { out ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                                }
+                                exported++
+                            }
+                        } else {
+                            @Suppress("DEPRECATION")
+                            val dir = File(
+                                android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_PICTURES),
+                                "Otium Scanner/$safeFolder"
+                            ).apply { if (!exists()) mkdirs() }
+                            FileOutputStream(File(dir, fileName)).use { out ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                            }
+                            exported++
+                        }
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+            }
+        }
+        exported
+    }
 }

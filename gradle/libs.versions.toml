@@ -8,7 +8,6 @@ composeBom = "2025.02.00"
 cameraX = "1.4.1"
 coroutines = "1.10.1"
 material3 = "1.3.1"
-jna = "5.14.0"
 okhttp = "4.12.0"
 profileinstaller = "1.4.1"
 junit = "4.13.2"
@@ -37,9 +36,6 @@ androidx-camera-view = { group = "androidx.camera", name = "camera-view", versio
 # Coroutines & Network
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhttp" }
-
-# Native Bridge UniFFI (JNA)
-jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
 
 # Performance & Baseline Profile AOT Compilation
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }

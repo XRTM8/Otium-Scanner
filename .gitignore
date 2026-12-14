@@ -27,5 +27,6 @@ dist/
 Cargo.lock.backup
 **/*.rs.bk
 
-# Preserve release keystore
-!app/signing/otium-lab.jks
+# Signing keys (keep out of version control)
+*.jks
+*.keystore

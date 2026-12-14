@@ -3,15 +3,12 @@ package com.otium.lab.scanner.model
 import android.graphics.Bitmap
 import androidx.compose.runtime.*
 import androidx.compose.ui.geometry.Offset
-import com.otium.lab.scanner.util.ImageProcessingUtils
 import com.otium.lab.scanner.util.DocumentEdgeDetector
+import com.otium.lab.scanner.util.ImageProcessingUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.otium_bridge.CornerPoints
-import uniffi.otium_bridge.bridgeApplyScanFilter
-import uniffi.otium_bridge.bridgeWarpAndFilter
 
 @Stable
 class CropFilterState(
@@ -73,32 +70,15 @@ class CropFilterState(
 
     fun confirmCrop(scope: CoroutineScope) {
         if (isProcessing || !cropQuad.isValid()) return
-        val dimensions = ImageProcessingUtils.imageDimensions(activeBytes) ?: return
-        val filter = selectedFilter
+        val quad = cropQuad
+        val source = activeBytes
         isProcessing = true
         scope.launch(Dispatchers.Default) {
-            val warped = ImageProcessingUtils.warpDocument(activeBytes, cropQuad, dimensions.first, dimensions.second)
-            val prefiltered = if (filter == ScanFilter.ORIGINAL) warped else {
-                try {
-                    val corners = CornerPoints(
-                        topLeftX = cropQuad.topLeft.x * dimensions.first,
-                        topLeftY = cropQuad.topLeft.y * dimensions.second,
-                        topRightX = cropQuad.topRight.x * dimensions.first,
-                        topRightY = cropQuad.topRight.y * dimensions.second,
-                        bottomRightX = cropQuad.bottomRight.x * dimensions.first,
-                        bottomRightY = cropQuad.bottomRight.y * dimensions.second,
-                        bottomLeftX = cropQuad.bottomLeft.x * dimensions.first,
-                        bottomLeftY = cropQuad.bottomLeft.y * dimensions.second
-                    )
-                    bridgeWarpAndFilter(activeBytes, corners, filter.mode)
-                } catch (_: Throwable) {
-                    null
-                }
-            }
+            val warped = ImageProcessingUtils.warpDocument(source, quad)
             withContext(Dispatchers.Main) {
                 filterCache.clear()
+                filterCache[ScanFilter.ORIGINAL] = warped
                 croppedBaseBytes = warped
-                if (prefiltered != null) filterCache[filter] = prefiltered
                 isCropping = false
                 isProcessing = false
             }
@@ -113,10 +93,7 @@ class CropFilterState(
         isProcessing = true
         val result = withContext(Dispatchers.Default) {
             try {
-                val processed = cachedBytes ?: if (filter == ScanFilter.ORIGINAL) baseBytes else {
-                    try { bridgeApplyScanFilter(baseBytes, filter.mode) }
-                    catch (_: Throwable) { ImageProcessingUtils.applyFallbackFilter(baseBytes, filter) }
-                }
+                val processed = cachedBytes ?: ImageProcessingUtils.applyFilter(baseBytes, filter)
                 processed to ImageProcessingUtils.decodeSampledBitmap(processed)
             } catch (_: Throwable) {
                 baseBytes to ImageProcessingUtils.decodeSampledBitmap(baseBytes)
@@ -126,7 +103,9 @@ class CropFilterState(
         if (bitmap != null && filter == selectedFilter && baseBytes === croppedBaseBytes) {
             filterCache[filter] = processedBytes
             displayedBitmap = bitmap
-        } else bitmap?.recycle()
+        } else {
+            bitmap?.recycle()
+        }
         isProcessing = false
     }
 }

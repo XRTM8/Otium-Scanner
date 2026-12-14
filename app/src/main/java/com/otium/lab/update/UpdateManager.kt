@@ -99,9 +99,14 @@ class UpdateManager(private val context: Context) {
                 }
             }
 
-            // Verify SHA-256 checksum if provided
+            // Verify SHA-256 checksum strictly
+            if (update.sha256.isBlank()) {
+                apkFile.delete()
+                emit(UpdateState.Error("تعذر التحقق من بصمة الأمان (SHA-256 مفقود)"))
+                return@flow
+            }
             val computedHash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (update.sha256.isNotBlank() && !computedHash.equals(update.sha256, ignoreCase = true)) {
+            if (!computedHash.equals(update.sha256, ignoreCase = true)) {
                 apkFile.delete()
                 emit(UpdateState.Error("فشل التحقق من أمان التحديث: البصمة المشفرة غير متطابقة"))
                 return@flow
@@ -194,29 +199,50 @@ class UpdateManager(private val context: Context) {
                     val assetsArray = json.optJSONArray("assets")
 
                     var downloadUrl = ""
+                    var shaUrl = ""
                     var size = 0L
 
                     if (assetsArray != null) {
                         for (i in 0 until assetsArray.length()) {
                             val asset = assetsArray.getJSONObject(i)
                             val name = asset.getString("name")
-                            if (is64Bit && name.contains("arm64-v8a", ignoreCase = true) && name.endsWith(".apk")) {
-                                downloadUrl = asset.getString("browser_download_url")
-                                size = asset.optLong("size", 0L)
-                                break
-                            } else if (name.contains("universal", ignoreCase = true) && name.endsWith(".apk")) {
-                                downloadUrl = asset.getString("browser_download_url")
-                                size = asset.optLong("size", 0L)
+                            if (name.endsWith(".apk", ignoreCase = true) && !name.endsWith(".sha256", ignoreCase = true)) {
+                                if (is64Bit && name.contains("arm64-v8a", ignoreCase = true)) {
+                                    downloadUrl = asset.getString("browser_download_url")
+                                    size = asset.optLong("size", 0L)
+                                } else if (downloadUrl.isBlank()) {
+                                    downloadUrl = asset.getString("browser_download_url")
+                                    size = asset.optLong("size", 0L)
+                                }
+                            }
+                        }
+                        if (downloadUrl.isNotBlank()) {
+                            val expectedShaName = downloadUrl.substringAfterLast('/') + ".sha256"
+                            for (i in 0 until assetsArray.length()) {
+                                val asset = assetsArray.getJSONObject(i)
+                                if (asset.getString("name") == expectedShaName) {
+                                    shaUrl = asset.getString("browser_download_url")
+                                    break
+                                }
                             }
                         }
                     }
 
-                    if (downloadUrl.isNotBlank()) {
+                    val sha256 = if (shaUrl.isNotBlank()) {
+                        runCatching {
+                            client.newCall(Request.Builder().url(shaUrl).build()).execute().use { shaRes ->
+                                if (shaRes.isSuccessful) shaRes.body?.string()?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty()
+                                else ""
+                            }
+                        }.getOrDefault("")
+                    } else ""
+
+                    if (downloadUrl.isNotBlank() && sha256.isNotBlank()) {
                         return UpdateInfo(
                             version = tag,
                             notes = notes,
                             downloadUrl = downloadUrl,
-                            sha256 = "",
+                            sha256 = sha256,
                             sizeBytes = size
                         )
                     }

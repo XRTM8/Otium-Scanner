@@ -137,6 +137,21 @@ class DocumentStore(private val context: Context) {
         }
     }
 
+    fun renameFolder(oldName: String, newName: String): Int {
+        val cleanNew = newName.trim()
+        if (oldName.isBlank() || cleanNew.isBlank() || oldName == cleanNew) return 0
+        val db = dbHelper.writableDatabase
+        val values = ContentValues().apply { put(OtiumDbHelper.COL_DOC_FOLDER, cleanNew) }
+        return db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(oldName))
+    }
+
+    fun deleteFolder(folderName: String): Int {
+        if (folderName.isBlank()) return 0
+        val db = dbHelper.writableDatabase
+        val values = ContentValues().apply { put(OtiumDbHelper.COL_DOC_FOLDER, "") }
+        return db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(folderName))
+    }
+
     private fun getDocument(uri: Uri): StoredDocument? {
         val db = dbHelper.readableDatabase
         val cursor = db.query(OtiumDbHelper.TABLE_DOCUMENTS, null, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()), null, null, null)
@@ -217,12 +232,6 @@ class DocumentStore(private val context: Context) {
                 if (db.insertWithOnConflict(OtiumDbHelper.TABLE_DOCUMENTS, null, insertValues, SQLiteDatabase.CONFLICT_REPLACE) != -1L) {
                     updatedRows = 1
                 }
-            }
-            if (newUri.toString() != doc.uriString) {
-                val hlValues = ContentValues().apply {
-                    put(OtiumDbHelper.COL_HL_URI, newUri.toString())
-                }
-                db.update(OtiumDbHelper.TABLE_HIGHLIGHTS, hlValues, "${OtiumDbHelper.COL_HL_URI} = ?", arrayOf(doc.uriString))
             }
             db.setTransactionSuccessful()
         } finally {

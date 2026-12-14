@@ -17,6 +17,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -27,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -110,6 +112,7 @@ fun CameraScannerScreen(
     var smoothedQuad by remember { mutableStateOf<NormalizedQuad?>(null) }
     var stabilityProgress by remember { mutableFloatStateOf(0f) }
     var isFrameSharp by remember { mutableStateOf(true) }
+    var isLowLight by remember { mutableStateOf(false) }
     var lastAutoCaptureTime by remember { mutableLongStateOf(0L) }
     var missFrames by remember { mutableIntStateOf(0) }
     var outlierFrames by remember { mutableIntStateOf(0) }
@@ -163,10 +166,11 @@ fun CameraScannerScreen(
             val analysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
-            analysis.setAnalyzer(analysisExecutor, ScannerLiveAnalyzer { result, size, sharp ->
+            analysis.setAnalyzer(analysisExecutor, ScannerLiveAnalyzer { result, size, sharp, lowLight ->
                 scope.launch(Dispatchers.Main) {
                     analysisSize = size
                     isFrameSharp = sharp
+                    isLowLight = lowLight
                     val nextQuad = result?.quad
                     if (nextQuad == null) {
                         missFrames++
@@ -228,7 +232,19 @@ fun CameraScannerScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .pointerInput(camera) {
+                detectTransformGestures { _, _, zoom, _ ->
+                    val cam = camera ?: return@detectTransformGestures
+                    val zoomState = cam.cameraInfo.zoomState.value ?: return@detectTransformGestures
+                    val nextZoom = (zoomState.zoomRatio * zoom).coerceIn(zoomState.minZoomRatio, zoomState.maxZoomRatio)
+                    cam.cameraControl.setZoomRatio(nextZoom)
+                }
+            }
+    ) {
         AndroidView(
             factory = {
                 installScannerTapToFocus(previewView) { camera }
@@ -260,6 +276,7 @@ fun CameraScannerScreen(
             isCapturing -> "جارٍ الالتقاط..."
             idCardModeEnabled && idCardFrontBytes == null -> "صوّر الوجه الأمامي للبطاقة"
             idCardModeEnabled && idCardFrontBytes != null -> "تم الوجه الأمامي · صوّر الوجه الخلفي"
+            isLowLight && !isFlashOn -> "إضاءة منخفضة · جرّب تشغيل الفلاش"
             autoCaptureEnabled && !isFrameSharp && smoothedQuad != null -> "جارٍ التركيز..."
             autoCaptureEnabled && stabilityProgress > 0.35f -> "ثبّت الجهاز... جارٍ الالتقاط التلقائي"
             else -> null
@@ -388,7 +405,7 @@ private fun CaptureModeChip(
     ) {
         Text(
             text = label,
-            color = Color.White,
+            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
             fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )

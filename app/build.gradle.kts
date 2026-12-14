@@ -1,14 +1,12 @@
-import com.android.build.api.variant.FilterConfiguration
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
 
-val versionMajor = 1
-val versionMinor = 2
-val versionPatch = 4
+val versionMajor = 2
+val versionMinor = 0
+val versionPatch = 0
 val baseVersionCode = (versionMajor * 1_000_000) + (versionMinor * 10_000) + (versionPatch * 100)
 val appVersionName = "$versionMajor.$versionMinor.$versionPatch"
 
@@ -24,20 +22,19 @@ android {
         versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
-        }
     }
 
     signingConfigs {
         create("release") {
             val keystoreFile = file("signing/otium-lab.jks")
-            if (keystoreFile.exists()) {
+            val storePass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            val alias = System.getenv("ANDROID_KEY_ALIAS")
+            val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
+            if (keystoreFile.exists() && !storePass.isNullOrBlank() && !alias.isNullOrBlank() && !keyPass.isNullOrBlank()) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD") ?: "otiumlab2026"
-                keyAlias = System.getenv("ANDROID_KEY_ALIAS") ?: "otium-lab"
-                keyPassword = System.getenv("ANDROID_KEY_PASSWORD") ?: "otiumlab2026"
+                storePassword = storePass
+                keyAlias = alias
+                keyPassword = keyPass
             } else {
                 val debugSigning = getByName("debug")
                 storeFile = debugSigning.storeFile
@@ -69,15 +66,6 @@ android {
         }
     }
 
-    splits {
-        abi {
-            isEnable = true
-            reset()
-            include("arm64-v8a")
-            isUniversalApk = true
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -92,20 +80,6 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
-    }
-}
-
-// Monotonic versionCode per ABI to ensure arm64-v8a is preferred on 64-bit devices
-androidComponents {
-    onVariants { variant ->
-        variant.outputs.forEach { output ->
-            val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
-            val abiOffset = when (abi) {
-                "arm64-v8a" -> 2
-                else -> 1 // Universal APK
-            }
-            output.versionCode.set(baseVersionCode + abiOffset)
-        }
     }
 }
 
@@ -127,9 +101,6 @@ dependencies {
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
-
-    // Native Bridge UniFFI (JNA)
-    implementation(libs.jna)
 
     // Network & In-App Updater
     implementation(libs.okhttp)

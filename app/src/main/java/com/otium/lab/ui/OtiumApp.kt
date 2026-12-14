@@ -19,41 +19,56 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.view.WindowCompat
-import com.otium.lab.core.extensions.findActivity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import com.otium.lab.core.extensions.findActivity
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.library.LibraryScreen
 import com.otium.lab.scanner.CameraScannerScreen
 import com.otium.lab.scanner.CropAndFilterScreen
-import com.otium.lab.scanner.ScanSessionState
 import com.otium.lab.scanner.ScanReviewScreen
+import com.otium.lab.scanner.ScanSessionState
 import com.otium.lab.scanner.ScannerPdfPreviewScreen
 import com.otium.lab.ui.components.AppDestination
 import com.otium.lab.ui.components.AppNavigationShell
+import com.otium.lab.ui.components.SettingsSheet
 import com.otium.lab.ui.theme.OtiumShapes
 import com.otium.lab.ui.theme.OtiumTypography
 import com.otium.lab.ui.theme.ThemePreferences
+import com.otium.lab.update.UpdateManager
+import com.otium.lab.update.UpdateState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
 fun OtiumApp(
     initialPdfUri: Uri? = null,
-    initialPdfTitle: String? = null
+    initialPdfTitle: String? = null,
+    incomingImageUris: List<Uri> = emptyList(),
+    onConsumedIncomingImages: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val documentStore = remember { DocumentStore(context) }
     val themePreferences = remember { ThemePreferences(context) }
     val scanSession = remember { ScanSessionState(context, scope, documentStore) }
+    val updateManager = remember { UpdateManager(context) }
+
     var currentDestination by remember { mutableStateOf(AppDestination.LIBRARY) }
     var activePdfUri by remember { mutableStateOf(initialPdfUri) }
     var activePdfTitle by remember { mutableStateOf(initialPdfTitle ?: "") }
+    var showSettings by remember { mutableStateOf(false) }
+    var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var lastBackPressedTime by remember { mutableLongStateOf(0L) }
+
+    LaunchedEffect(Unit) {
+        updateManager.checkForUpdates().collect { updateState = it }
+    }
+
     LaunchedEffect(initialPdfUri) {
         if (initialPdfUri != null) {
             val resolved = withContext(Dispatchers.IO) {
@@ -65,6 +80,17 @@ fun OtiumApp(
             activePdfUri = initialPdfUri
         }
     }
+
+    LaunchedEffect(incomingImageUris) {
+        if (incomingImageUris.isNotEmpty()) {
+            activePdfUri = null
+            scanSession.clearSession()
+            currentDestination = AppDestination.SCANNER
+            scanSession.importGalleryImages(incomingImageUris)
+            onConsumedIncomingImages()
+        }
+    }
+
     BackHandler(enabled = activePdfUri != null) { activePdfUri = null }
     BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes != null) {
         if (!scanSession.isStagingPage) scanSession.cancelCropOrEdit()
@@ -72,15 +98,17 @@ fun OtiumApp(
     BackHandler(enabled = activePdfUri == null && scanSession.isReviewingBatch) {
         scanSession.closeReview()
     }
-    BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes == null &&
-        !scanSession.isReviewingBatch && currentDestination == AppDestination.SCANNER) {
+    BackHandler(
+        enabled = activePdfUri == null && scanSession.capturedImageBytes == null &&
+            !scanSession.isReviewingBatch && currentDestination == AppDestination.SCANNER
+    ) {
         scanSession.clearSession()
         currentDestination = AppDestination.LIBRARY
     }
-    BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes == null && currentDestination == AppDestination.SETTINGS) {
-        currentDestination = AppDestination.LIBRARY
-    }
-    BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes == null && currentDestination == AppDestination.LIBRARY) {
+    BackHandler(
+        enabled = activePdfUri == null && scanSession.capturedImageBytes == null &&
+            currentDestination == AppDestination.LIBRARY
+    ) {
         val now = System.currentTimeMillis()
         if (now - lastBackPressedTime < 2000L) (context as? Activity)?.finish()
         else {
@@ -106,115 +134,126 @@ fun OtiumApp(
             typography = OtiumTypography,
             shapes = OtiumShapes
         ) {
-        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            when {
-                activePdfUri != null -> ScannerPdfPreviewScreen(
-                    uri = activePdfUri!!,
-                    title = activePdfTitle,
-                    onClose = { activePdfUri = null }
-                )
-                scanSession.capturedImageBytes != null -> CropAndFilterScreen(
-                    rawImageBytes = scanSession.capturedImageBytes!!,
-                    pageNumber = (scanSession.editingPageIndex ?: scanSession.accumulatedPageFiles.size) + 1,
-                    onAddMore = { bmp -> scanSession.addPageAndContinue(bmp) },
-                    onSavePdfWithOptions = { bmp, title, quality, pageSize ->
-                        scanSession.saveWithLastPage(bmp, title, quality, pageSize) { uri, savedTitle ->
-                            activePdfUri = uri
-                            activePdfTitle = savedTitle
+            Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                when {
+                    activePdfUri != null -> ScannerPdfPreviewScreen(
+                        uri = activePdfUri!!,
+                        title = activePdfTitle,
+                        onClose = { activePdfUri = null }
+                    )
+                    scanSession.capturedImageBytes != null -> CropAndFilterScreen(
+                        rawImageBytes = scanSession.capturedImageBytes!!,
+                        pageNumber = (scanSession.editingPageIndex ?: scanSession.accumulatedPageFiles.size) + 1,
+                        onAddMore = { bmp -> scanSession.addPageAndContinue(bmp) },
+                        onSavePdfWithOptions = { bmp, title, quality, pageSize ->
+                            scanSession.saveWithLastPage(bmp, title, quality, pageSize) { uri, savedTitle ->
+                                activePdfUri = uri
+                                activePdfTitle = savedTitle
+                                currentDestination = AppDestination.LIBRARY
+                            }
+                        },
+                        onCancel = { scanSession.cancelCropOrEdit() }
+                    )
+                    scanSession.isReviewingBatch -> ScanReviewScreen(
+                        pages = scanSession.accumulatedPageFiles.toList(),
+                        isBusy = scanSession.isStagingPage || scanSession.isExportingPdf,
+                        onBack = { scanSession.closeReview() },
+                        onMove = scanSession::movePage,
+                        onRotate = scanSession::rotatePage,
+                        onDeskew = scanSession::deskewPage,
+                        onStampSignature = scanSession::stampSignatureOnPage,
+                        onEditPage = scanSession::startReEditPage,
+                        onDelete = scanSession::removePage,
+                        onApplyFilterAll = scanSession::applyFilterToAllPages,
+                        onSaveWithOptions = { title, quality, pageSize ->
+                            scanSession.saveBatch(title, quality, pageSize) { uri, savedTitle ->
+                                activePdfUri = uri
+                                activePdfTitle = savedTitle
+                                currentDestination = AppDestination.LIBRARY
+                            }
+                        }
+                    )
+                    currentDestination == AppDestination.SCANNER -> CameraScannerScreen(
+                        pageCount = scanSession.accumulatedPageFiles.size,
+                        onImageCaptured = { bytes -> scanSession.capturedImageBytes = bytes },
+                        onQuickBatchCapture = { bytes -> scanSession.quickProcessAndStagePage(bytes) },
+                        onMultipleGallerySelected = { uris -> scanSession.importGalleryImages(uris) },
+                        onIdCardCaptured = { front, back -> scanSession.stitchIdCardAndStage(front, back) },
+                        onFinishBatch = { scanSession.reviewBatch() },
+                        onClose = {
+                            scanSession.clearSession()
                             currentDestination = AppDestination.LIBRARY
                         }
-                    },
-                    onCancel = { scanSession.cancelCropOrEdit() }
-                )
-                scanSession.isReviewingBatch -> ScanReviewScreen(
-                    pages = scanSession.accumulatedPageFiles.toList(),
-                    isBusy = scanSession.isStagingPage || scanSession.isExportingPdf,
-                    onBack = { scanSession.closeReview() },
-                    onMove = scanSession::movePage,
-                    onRotate = scanSession::rotatePage,
-                    onDeskew = scanSession::deskewAndCleanPage,
-                    onDewarpBook = scanSession::dewarpBookPage,
-                    onStampSignature = scanSession::stampSignatureOnPage,
-                    onEditPage = scanSession::startReEditPage,
-                    onDelete = scanSession::removePage,
-                    onApplyFilterAll = scanSession::applyFilterToAllPages,
-                    onSaveWithOptions = { title, quality, pageSize ->
-                        scanSession.saveBatch(title, quality, pageSize) { uri, savedTitle ->
-                            activePdfUri = uri
-                            activePdfTitle = savedTitle
-                            currentDestination = AppDestination.LIBRARY
-                        }
-                    }
-                )
-                currentDestination == AppDestination.SCANNER -> CameraScannerScreen(
-                    pageCount = scanSession.accumulatedPageFiles.size,
-                    onImageCaptured = { bytes -> scanSession.capturedImageBytes = bytes },
-                    onQuickBatchCapture = { bytes -> scanSession.quickProcessAndStagePage(bytes) },
-                    onMultipleGallerySelected = { uris -> scanSession.importGalleryImages(uris) },
-                    onIdCardCaptured = { front, back -> scanSession.stitchIdCardAndStage(front, back) },
-                    onFinishBatch = { scanSession.reviewBatch() },
-                    onClose = {
-                        scanSession.clearSession()
-                        currentDestination = AppDestination.LIBRARY
-                    }
-                )
-                else -> {
-                    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                    AppNavigationShell(
-                        currentDestination = currentDestination,
-                        isLandscape = isLandscape,
-                        onSelectDestination = { destination ->
-                            if (destination == AppDestination.SCANNER) scanSession.clearSession()
-                            currentDestination = destination
-                        }
-                    ) {
-                        when (currentDestination) {
-                            AppDestination.LIBRARY -> LibraryScreen(
+                    )
+                    else -> {
+                        val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        AppNavigationShell(
+                            currentDestination = currentDestination,
+                            isLandscape = isLandscape,
+                            onSelectDestination = { destination ->
+                                if (destination == AppDestination.SCANNER) scanSession.clearSession()
+                                currentDestination = destination
+                            }
+                        ) {
+                            LibraryScreen(
                                 documentStore = documentStore,
+                                hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
                                 onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
-                                onNavigateToScanner = {
-                                    scanSession.clearSession()
-                                    currentDestination = AppDestination.SCANNER
-                                }
+                                onOpenSettings = { showSettings = true }
                             )
-                            AppDestination.SETTINGS -> SettingsScreen(
-                                themePreferences = themePreferences,
-                                documentStore = documentStore
-                            )
-                            AppDestination.SCANNER -> Unit
                         }
                     }
                 }
-            }
 
-            if (scanSession.isExportingPdf || scanSession.isStagingPage) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = {}
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                if (showSettings) {
+                    SettingsSheet(
+                        themePreferences = themePreferences,
+                        documentStore = documentStore,
+                        updateState = updateState,
+                        onCheckUpdates = {
+                            scope.launch { updateManager.checkForUpdates().collect { updateState = it } }
+                        },
+                        onDownloadUpdate = { info ->
+                            scope.launch { updateManager.downloadUpdate(info).collect { updateState = it } }
+                        },
+                        onInstallUpdate = { file -> updateManager.installApk(file) },
+                        onDismiss = { showSettings = false }
+                    )
+                }
+
+                if (scanSession.isExportingPdf || scanSession.isStagingPage) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.65f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = {}
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
-                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                            Spacer(modifier = Modifier.height(14.dp))
-                            Text(
-                                if (scanSession.isExportingPdf) "جارٍ إنشاء ملف PDF..." else "جارٍ حفظ الصفحة...",
-                                fontWeight = FontWeight.Bold, fontSize = 14.sp
-                            )
+                            Column(
+                                modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Text(
+                                    if (scanSession.isExportingPdf) "جارٍ إنشاء ملف PDF..." else "جارٍ معالجة الصفحة...",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
     }
 }

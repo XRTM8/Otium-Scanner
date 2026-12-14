@@ -7,6 +7,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.*
@@ -18,11 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import uniffi.otium_bridge.CornerPoints
-import uniffi.otium_bridge.bridgeApplyScanFilter
-import uniffi.otium_bridge.bridgeDeskewAndClean
-import uniffi.otium_bridge.bridgeDewarpBook
-import uniffi.otium_bridge.bridgeWarpAndFilter
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -63,10 +60,42 @@ class ScanSessionState(
         }
     }
 
+    private fun showToast(message: String, duration: Int = Toast.LENGTH_SHORT) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            Toast.makeText(context, message, duration).show()
+        } else {
+            Handler(Looper.getMainLooper()).post {
+                Toast.makeText(context, message, duration).show()
+            }
+        }
+    }
+
     private fun compressBitmapToBytes(bitmap: Bitmap): ByteArray {
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, 92, stream)
         return stream.toByteArray()
+    }
+
+    private fun sessionDir(): File =
+        File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
+
+    private fun processRawPageBytes(rawBytes: ByteArray, filter: ScanFilter, detectEdges: Boolean = true): ByteArray {
+        val detection = if (detectEdges) DocumentEdgeDetector.detectBytes(rawBytes) else null
+        return if (detection != null) {
+            ImageProcessingUtils.warpAndFilter(rawBytes, detection.quad, filter)
+        } else {
+            ImageProcessingUtils.applyFilter(rawBytes, filter)
+        }
+    }
+
+    private fun replacePageFile(index: Int, nextFile: File) {
+        if (index !in accumulatedPageFiles.indices) return
+        val oldFile = accumulatedPageFiles[index]
+        rawOriginals.remove(oldFile.absolutePath)?.let { raw ->
+            rawOriginals[nextFile.absolutePath] = raw
+        }
+        oldFile.delete()
+        accumulatedPageFiles[index] = nextFile
     }
 
     fun addPageAndContinue(bitmap: Bitmap) {
@@ -78,20 +107,13 @@ class ScanSessionState(
             try {
                 val tempFile = withContext(Dispatchers.IO) {
                     val jpegBytes = compressBitmapToBytes(bitmap)
-                    val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
-                    File(tempDir, "page_${UUID.randomUUID()}.jpg").also { file ->
+                    File(sessionDir(), "page_${UUID.randomUUID()}.jpg").also { file ->
                         FileOutputStream(file).use { out -> out.write(jpegBytes) }
                     }
                 }
                 if (generation == sessionGeneration) {
                     if (replaceIdx != null && replaceIdx in accumulatedPageFiles.indices) {
-                        val old = accumulatedPageFiles[replaceIdx]
-                        rawOriginals[old.absolutePath]?.let { raw ->
-                            rawOriginals.remove(old.absolutePath)
-                            rawOriginals[tempFile.absolutePath] = raw
-                        }
-                        old.delete()
-                        accumulatedPageFiles[replaceIdx] = tempFile
+                        replacePageFile(replaceIdx, tempFile)
                         editingPageIndex = null
                         capturedImageBytes = null
                         isReviewingBatch = true
@@ -99,10 +121,12 @@ class ScanSessionState(
                         accumulatedPageFiles.add(tempFile)
                         capturedImageBytes = null
                     }
-                } else tempFile.delete()
+                } else {
+                    tempFile.delete()
+                }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to stage scanned page", t)
-                Toast.makeText(context, "تعذر حفظ الصفحة المؤقتة", Toast.LENGTH_SHORT).show()
+                showToast("تعذر حفظ الصفحة المؤقتة")
             } finally {
                 isStagingPage = false
             }
@@ -120,7 +144,7 @@ class ScanSessionState(
                 isReviewingBatch = false
                 capturedImageBytes = bytes
             } else {
-                Toast.makeText(context, "تعذر قراءة الصفحة للتعديل", Toast.LENGTH_SHORT).show()
+                showToast("تعذر قراءة الصفحة للتعديل")
             }
         }
     }
@@ -148,25 +172,10 @@ class ScanSessionState(
         scope.launch {
             try {
                 val staged = withContext(Dispatchers.Default) {
-                    val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
+                    val tempDir = sessionDir()
                     uris.mapNotNull { uri ->
                         val raw = ImageProcessingUtils.processUriImage(context, uri) ?: return@mapNotNull null
-                        val dims = ImageProcessingUtils.imageDimensions(raw)
-                        val det = DocumentEdgeDetector.detectBytes(raw)
-                        val outBytes = if (det != null && dims != null) {
-                            val q = det.quad
-                            val corners = CornerPoints(
-                                q.topLeft.x * dims.first, q.topLeft.y * dims.second,
-                                q.topRight.x * dims.first, q.topRight.y * dims.second,
-                                q.bottomRight.x * dims.first, q.bottomRight.y * dims.second,
-                                q.bottomLeft.x * dims.first, q.bottomLeft.y * dims.second
-                            )
-                            runCatching { bridgeWarpAndFilter(raw, corners, ScanFilter.MAGIC_COLOR.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(raw, ScanFilter.MAGIC_COLOR) }
-                        } else {
-                            runCatching { bridgeApplyScanFilter(raw, ScanFilter.MAGIC_COLOR.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(raw, ScanFilter.MAGIC_COLOR) }
-                        }
+                        val outBytes = processRawPageBytes(raw, ScanFilter.MAGIC_COLOR)
                         val pFile = File(tempDir, "page_${UUID.randomUUID()}.jpg").also { f ->
                             FileOutputStream(f).use { it.write(outBytes) }
                         }
@@ -187,7 +196,7 @@ class ScanSessionState(
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed multi-gallery import", t)
-                Toast.makeText(context, "تعذر استيراد الصور", Toast.LENGTH_SHORT).show()
+                showToast("تعذر استيراد الصور")
             } finally {
                 isStagingPage = false
             }
@@ -202,22 +211,7 @@ class ScanSessionState(
             try {
                 val stagedFile = withContext(Dispatchers.Default) {
                     fun processSide(raw: ByteArray): Bitmap? {
-                        val dims = ImageProcessingUtils.imageDimensions(raw)
-                        val det = DocumentEdgeDetector.detectBytes(raw)
-                        val processed = if (det != null && dims != null) {
-                            val q = det.quad
-                            val corners = CornerPoints(
-                                q.topLeft.x * dims.first, q.topLeft.y * dims.second,
-                                q.topRight.x * dims.first, q.topRight.y * dims.second,
-                                q.bottomRight.x * dims.first, q.bottomRight.y * dims.second,
-                                q.bottomLeft.x * dims.first, q.bottomLeft.y * dims.second
-                            )
-                            runCatching { bridgeWarpAndFilter(raw, corners, ScanFilter.MAGIC_COLOR.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(raw, ScanFilter.MAGIC_COLOR) }
-                        } else {
-                            runCatching { bridgeApplyScanFilter(raw, ScanFilter.MAGIC_COLOR.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(raw, ScanFilter.MAGIC_COLOR) }
-                        }
+                        val processed = processRawPageBytes(raw, ScanFilter.MAGIC_COLOR)
                         return BitmapFactory.decodeByteArray(processed, 0, processed.size)
                     }
 
@@ -249,8 +243,7 @@ class ScanSessionState(
                     val jpeg = compressBitmapToBytes(canvasBmp)
                     canvasBmp.recycle()
 
-                    val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
-                    File(tempDir, "idcard_${UUID.randomUUID()}.jpg").also { f ->
+                    File(sessionDir(), "idcard_${UUID.randomUUID()}.jpg").also { f ->
                         FileOutputStream(f).use { it.write(jpeg) }
                     }
                 }
@@ -262,7 +255,7 @@ class ScanSessionState(
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to stitch ID card", t)
-                Toast.makeText(context, "تعذر دمج وجهي البطاقة", Toast.LENGTH_SHORT).show()
+                showToast("تعذر دمج وجهي البطاقة")
             } finally {
                 isStagingPage = false
             }
@@ -282,8 +275,7 @@ class ScanSessionState(
             try {
                 val tempFile = withContext(Dispatchers.IO) {
                     val jpegBytes = compressBitmapToBytes(bitmap)
-                    val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
-                    File(tempDir, "page_${UUID.randomUUID()}.jpg").also { file ->
+                    File(sessionDir(), "page_${UUID.randomUUID()}.jpg").also { file ->
                         FileOutputStream(file).use { out -> out.write(jpegBytes) }
                     }
                 }
@@ -293,7 +285,7 @@ class ScanSessionState(
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to export scanned PDF", t)
                 isExportingPdf = false
-                Toast.makeText(context, "تعذر إنشاء ملف الـ PDF: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
+                showToast("تعذر إنشاء ملف الـ PDF: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG)
             }
         }
     }
@@ -304,28 +296,9 @@ class ScanSessionState(
         scope.launch {
             try {
                 val (processedFile, rawFile) = withContext(Dispatchers.Default) {
-                    val dims = ImageProcessingUtils.imageDimensions(rawBytes)
-                    val detection = DocumentEdgeDetector.detectBytes(rawBytes)
-                    val processedBytes = if (detection != null && dims != null) {
-                        val q = detection.quad
-                        val corners = CornerPoints(
-                            topLeftX = q.topLeft.x * dims.first,
-                            topLeftY = q.topLeft.y * dims.second,
-                            topRightX = q.topRight.x * dims.first,
-                            topRightY = q.topRight.y * dims.second,
-                            bottomRightX = q.bottomRight.x * dims.first,
-                            bottomRightY = q.bottomRight.y * dims.second,
-                            bottomLeftX = q.bottomLeft.x * dims.first,
-                            bottomLeftY = q.bottomLeft.y * dims.second
-                        )
-                        runCatching { bridgeWarpAndFilter(rawBytes, corners, defaultFilter.mode) }
-                            .getOrElse { ImageProcessingUtils.applyFallbackFilter(rawBytes, defaultFilter) }
-                    } else {
-                        runCatching { bridgeApplyScanFilter(rawBytes, defaultFilter.mode) }
-                            .getOrElse { ImageProcessingUtils.applyFallbackFilter(rawBytes, defaultFilter) }
-                    }
+                    val processedBytes = processRawPageBytes(rawBytes, defaultFilter)
                     withContext(Dispatchers.IO) {
-                        val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
+                        val tempDir = sessionDir()
                         val pFile = File(tempDir, "page_${UUID.randomUUID()}.jpg").also { f ->
                             FileOutputStream(f).use { it.write(processedBytes) }
                         }
@@ -344,7 +317,7 @@ class ScanSessionState(
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to quick-process page", t)
-                Toast.makeText(context, "تعذر معالجة الصفحة", Toast.LENGTH_SHORT).show()
+                showToast("تعذر معالجة الصفحة")
             } finally {
                 isStagingPage = false
             }
@@ -359,33 +332,15 @@ class ScanSessionState(
         scope.launch {
             try {
                 val updated = withContext(Dispatchers.Default) {
-                    val tempDir = File(context.cacheDir, "scan_session").apply { if (!exists()) mkdirs() }
+                    val tempDir = sessionDir()
                     snapshot.map { currentFile ->
-                        val sourceFile = rawOriginals[currentFile.absolutePath]?.takeIf { it.exists() } ?: currentFile
+                        val rawFile = rawOriginals[currentFile.absolutePath]?.takeIf { it.exists() }
+                        val sourceFile = rawFile ?: currentFile
                         val sourceBytes = sourceFile.readBytes()
-                        val dims = ImageProcessingUtils.imageDimensions(sourceBytes)
-                        val detection = if (sourceFile !== currentFile) DocumentEdgeDetector.detectBytes(sourceBytes) else null
-                        val outBytes = if (detection != null && dims != null) {
-                            val q = detection.quad
-                            val corners = CornerPoints(
-                                topLeftX = q.topLeft.x * dims.first,
-                                topLeftY = q.topLeft.y * dims.second,
-                                topRightX = q.topRight.x * dims.first,
-                                topRightY = q.topRight.y * dims.second,
-                                bottomRightX = q.bottomRight.x * dims.first,
-                                bottomRightY = q.bottomRight.y * dims.second,
-                                bottomLeftX = q.bottomLeft.x * dims.first,
-                                bottomLeftY = q.bottomLeft.y * dims.second
-                            )
-                            runCatching { bridgeWarpAndFilter(sourceBytes, corners, filter.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(sourceBytes, filter) }
-                        } else {
-                            runCatching { bridgeApplyScanFilter(sourceBytes, filter.mode) }
-                                .getOrElse { ImageProcessingUtils.applyFallbackFilter(sourceBytes, filter) }
-                        }
+                        val outBytes = processRawPageBytes(sourceBytes, filter, detectEdges = rawFile != null)
                         val nextFile = File(tempDir, "page_${UUID.randomUUID()}.jpg")
                         FileOutputStream(nextFile).use { it.write(outBytes) }
-                        Triple(currentFile, nextFile, rawOriginals[currentFile.absolutePath])
+                        Triple(currentFile, nextFile, rawFile)
                     }
                 }
                 if (generation == sessionGeneration) {
@@ -403,7 +358,7 @@ class ScanSessionState(
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to apply filter to batch", t)
-                Toast.makeText(context, "تعذر تطبيق الفلتر", Toast.LENGTH_SHORT).show()
+                showToast("تعذر تطبيق الفلتر")
             } finally {
                 isStagingPage = false
             }
@@ -424,7 +379,7 @@ class ScanSessionState(
             val staged = mutableListOf<File>()
             try {
                 withContext(Dispatchers.IO) {
-                    val tempDir = File(context.cacheDir, "scan_session").apply { mkdirs() }
+                    val tempDir = sessionDir()
                     for (uri in pageUris) {
                         val file = File(tempDir, "page_${UUID.randomUUID()}.jpg")
                         staged.add(file)
@@ -436,11 +391,13 @@ class ScanSessionState(
                 if (generation == sessionGeneration) {
                     accumulatedPageFiles.addAll(staged)
                     isReviewingBatch = true
-                } else staged.forEach { it.delete() }
+                } else {
+                    staged.forEach { it.delete() }
+                }
             } catch (t: Throwable) {
                 withContext(Dispatchers.IO) { staged.forEach { it.delete() } }
                 Log.e("ScanSession", "Failed to import scanned pages", t)
-                Toast.makeText(context, "تعذر استيراد الصفحات: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
+                showToast("تعذر استيراد الصفحات: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG)
                 onFailure()
             } finally {
                 isStagingPage = false
@@ -463,26 +420,24 @@ class ScanSessionState(
             try {
                 val rotatedFile = withContext(Dispatchers.IO) {
                     val raw = file.readBytes()
-                    val rotatedBytes = com.otium.lab.scanner.util.ImageProcessingUtils.rotateJpegBytes90Cw(raw)
-                        ?: return@withContext null
-                    val nextFile = File(file.parentFile, "page_${UUID.randomUUID()}.jpg")
-                    FileOutputStream(nextFile).use { it.write(rotatedBytes) }
-                    file.delete()
-                    nextFile
+                    val rotatedBytes = ImageProcessingUtils.rotateJpegBytes90Cw(raw) ?: return@withContext null
+                    File(file.parentFile, "page_${UUID.randomUUID()}.jpg").also { nextFile ->
+                        FileOutputStream(nextFile).use { it.write(rotatedBytes) }
+                    }
                 }
                 if (rotatedFile != null && index in accumulatedPageFiles.indices) {
-                    accumulatedPageFiles[index] = rotatedFile
+                    replacePageFile(index, rotatedFile)
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to rotate page", t)
-                Toast.makeText(context, "تعذر تدوير الصفحة", Toast.LENGTH_SHORT).show()
+                showToast("تعذر تدوير الصفحة")
             } finally {
                 isStagingPage = false
             }
         }
     }
 
-    fun deskewAndCleanPage(index: Int) {
+    fun deskewPage(index: Int) {
         if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
         val file = accumulatedPageFiles[index]
         isStagingPage = true
@@ -490,50 +445,20 @@ class ScanSessionState(
             try {
                 val updatedFile = withContext(Dispatchers.Default) {
                     val raw = file.readBytes()
-                    val processed = bridgeDeskewAndClean(raw)
+                    val processed = ImageProcessingUtils.deskewBytes(raw)
                     withContext(Dispatchers.IO) {
-                        val nextFile = File(file.parentFile, "page_${UUID.randomUUID()}.jpg")
-                        FileOutputStream(nextFile).use { it.write(processed) }
-                        file.delete()
-                        nextFile
+                        File(file.parentFile, "page_${UUID.randomUUID()}.jpg").also { nextFile ->
+                            FileOutputStream(nextFile).use { it.write(processed) }
+                        }
                     }
                 }
                 if (index in accumulatedPageFiles.indices) {
-                    accumulatedPageFiles[index] = updatedFile
+                    replacePageFile(index, updatedFile)
                 }
-                Toast.makeText(context, "تم تعديل الميلان وتنظيف الحواف", Toast.LENGTH_SHORT).show()
+                showToast("تم تعديل ميلان الصفحة")
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to deskew page", t)
-                Toast.makeText(context, "تعذر تعديل ميلان الصفحة", Toast.LENGTH_SHORT).show()
-            } finally {
-                isStagingPage = false
-            }
-        }
-    }
-
-    fun dewarpBookPage(index: Int) {
-        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
-        val file = accumulatedPageFiles[index]
-        isStagingPage = true
-        scope.launch {
-            try {
-                val updatedFile = withContext(Dispatchers.Default) {
-                    val raw = file.readBytes()
-                    val processed = bridgeDewarpBook(raw)
-                    withContext(Dispatchers.IO) {
-                        val nextFile = File(file.parentFile, "page_${UUID.randomUUID()}.jpg")
-                        FileOutputStream(nextFile).use { it.write(processed) }
-                        file.delete()
-                        nextFile
-                    }
-                }
-                if (index in accumulatedPageFiles.indices) {
-                    accumulatedPageFiles[index] = updatedFile
-                }
-                Toast.makeText(context, "تم تسطيح انحناء الصفحة", Toast.LENGTH_SHORT).show()
-            } catch (t: Throwable) {
-                Log.e("ScanSession", "Failed to dewarp book page", t)
-                Toast.makeText(context, "تعذر تسطيح الصفحة", Toast.LENGTH_SHORT).show()
+                showToast("تعذر تعديل ميلان الصفحة")
             } finally {
                 isStagingPage = false
             }
@@ -553,8 +478,7 @@ class ScanSessionState(
         scope.launch {
             try {
                 val updatedFile = withContext(Dispatchers.Default) {
-                    val pageBmp = BitmapFactory.decodeFile(file.absolutePath)
-                        ?: return@withContext null
+                    val pageBmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@withContext null
                     val mutable = pageBmp.copy(Bitmap.Config.ARGB_8888, true)
                     pageBmp.recycle()
                     val canvas = Canvas(mutable)
@@ -566,19 +490,18 @@ class ScanSessionState(
                     val bytes = compressBitmapToBytes(mutable)
                     mutable.recycle()
                     withContext(Dispatchers.IO) {
-                        val nextFile = File(file.parentFile, "page_${UUID.randomUUID()}.jpg")
-                        FileOutputStream(nextFile).use { it.write(bytes) }
-                        file.delete()
-                        nextFile
+                        File(file.parentFile, "page_${UUID.randomUUID()}.jpg").also { nextFile ->
+                            FileOutputStream(nextFile).use { it.write(bytes) }
+                        }
                     }
                 }
                 if (updatedFile != null && index in accumulatedPageFiles.indices) {
-                    accumulatedPageFiles[index] = updatedFile
-                    Toast.makeText(context, "تم إدراج التوقيع", Toast.LENGTH_SHORT).show()
+                    replacePageFile(index, updatedFile)
+                    showToast("تم إدراج التوقيع")
                 }
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to stamp signature", t)
-                Toast.makeText(context, "تعذر إدراج التوقيع", Toast.LENGTH_SHORT).show()
+                showToast("تعذر إدراج التوقيع")
             } finally {
                 isStagingPage = false
             }
@@ -588,7 +511,11 @@ class ScanSessionState(
     fun removePage(index: Int) {
         if (index !in accumulatedPageFiles.indices || isExportingPdf) return
         val file = accumulatedPageFiles.removeAt(index)
-        scope.launch(Dispatchers.IO) { file.delete() }
+        val rawFile = rawOriginals.remove(file.absolutePath)
+        scope.launch(Dispatchers.IO) {
+            runCatching { file.delete() }
+            runCatching { rawFile?.delete() }
+        }
         if (accumulatedPageFiles.isEmpty()) isReviewingBatch = false
     }
 
@@ -607,7 +534,7 @@ class ScanSessionState(
             } catch (t: Throwable) {
                 Log.e("ScanSession", "Failed to export batch PDF", t)
                 isExportingPdf = false
-                Toast.makeText(context, "تعذر تصدير المستند: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
+                showToast("تعذر تصدير المستند: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG)
             }
         }
     }
@@ -619,11 +546,19 @@ class ScanSessionState(
         onExported: (Uri, String) -> Unit
     ) {
         val filesSnapshot = accumulatedPageFiles.toList()
+        val rawSnapshot = rawOriginals.values.toList()
+        rawOriginals.clear()
         val (file, uri) = withContext(Dispatchers.IO) {
             val exported = PdfExporter.exportImageFilesToPdf(context, filesSnapshot, customTitle = customTitle, quality = quality, pageSize = pageSize)
             val fileUri = Uri.fromFile(exported)
-            documentStore.addOrUpdateDocument(fileUri, exported.nameWithoutExtension, isScanned = true)
-            filesSnapshot.forEach { it.delete() }
+            documentStore.addOrUpdateDocument(
+                uri = fileUri,
+                title = exported.nameWithoutExtension,
+                isScanned = true,
+                total = filesSnapshot.size
+            )
+            filesSnapshot.forEach { runCatching { it.delete() } }
+            rawSnapshot.forEach { runCatching { it.delete() } }
             exported to fileUri
         }
         accumulatedPageFiles.clear()

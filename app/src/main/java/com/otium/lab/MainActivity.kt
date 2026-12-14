@@ -17,6 +17,7 @@ class MainActivity : ComponentActivity() {
 
     private var incomingPdfUri by mutableStateOf<Uri?>(null)
     private var incomingPdfTitle by mutableStateOf<String?>(null)
+    private var incomingImageUris by mutableStateOf<List<Uri>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,7 +26,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             OtiumApp(
                 initialPdfUri = incomingPdfUri,
-                initialPdfTitle = incomingPdfTitle
+                initialPdfTitle = incomingPdfTitle,
+                incomingImageUris = incomingImageUris,
+                onConsumedIncomingImages = { incomingImageUris = emptyList() }
             )
         }
     }
@@ -37,13 +40,44 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        val uri = intent?.data ?: return
-        try {
-            if (uri.scheme == "content") {
-                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (intent == null) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val uri = getParcelableUri(intent, Intent.EXTRA_STREAM) ?: return
+                incomingImageUris = listOf(uri)
             }
-        } catch (_: Exception) {}
-        incomingPdfTitle = DocumentStore.resolveDisplayName(this, uri)
-        incomingPdfUri = uri
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris = getParcelableUriList(intent, Intent.EXTRA_STREAM)
+                if (uris.isNotEmpty()) incomingImageUris = uris
+            }
+            else -> {
+                val uri = intent.data ?: return
+                if (uri.scheme == "content" && (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
+                    runCatching {
+                        contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }
+                incomingPdfTitle = DocumentStore.resolveDisplayName(this, uri)
+                incomingPdfUri = uri
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUri(intent: Intent, key: String): Uri? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(key, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(key)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getParcelableUriList(intent: Intent, key: String): List<Uri> {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(key, Uri::class.java).orEmpty()
+        } else {
+            intent.getParcelableArrayListExtra<Uri>(key).orEmpty()
+        }
     }
 }

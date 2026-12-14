@@ -3,22 +3,17 @@ package com.otium.lab.scanner.util
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.ImageFormat
 import android.graphics.Matrix
-import android.graphics.Paint
 import android.graphics.Rect
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Log
 import androidx.camera.core.ImageProxy
 import com.otium.lab.scanner.model.NormalizedQuad
 import com.otium.lab.scanner.model.ScanFilter
-import uniffi.otium_bridge.CornerPoints
-import uniffi.otium_bridge.bridgeWarpDocument
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import java.io.InputStream
 
 object ImageProcessingUtils {
 
@@ -52,56 +47,46 @@ object ImageProcessingUtils {
             val finalBitmap = if (rotationDegrees != 0) {
                 val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
                 val rotated = Bitmap.createBitmap(viewportBitmap, 0, 0, viewportBitmap.width, viewportBitmap.height, matrix, true)
-                if (rotated != viewportBitmap) viewportBitmap.recycle()
+                if (rotated !== viewportBitmap) viewportBitmap.recycle()
                 rotated
             } else {
                 viewportBitmap
             }
 
-            val out = ByteArrayOutputStream()
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            finalBitmap.recycle()
-            out.toByteArray()
+            compressToJpeg(finalBitmap, JPEG_QUALITY).also { finalBitmap.recycle() }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to process captured image", t)
             null
         } finally {
-            try {
-                imageProxy.close()
-            } catch (_: Throwable) {}
+            runCatching { imageProxy.close() }
         }
     }
 
     fun processUriImage(context: Context, uri: Uri, targetMaxDim: Int = DEFAULT_MAX_DIM): ByteArray? {
         return try {
-            val input: InputStream? = context.contentResolver.openInputStream(uri)
-            val bytes = input?.use { it.readBytes() } ?: return null
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
             val sampledBitmap = decodeSampledBitmap(bytes, targetMaxDim) ?: return null
 
-            // Correct EXIF camera orientation (handles Samsung/Pixel/Xiaomi portrait photo rotations)
-            val rotationDegrees = try {
-                val exif = android.media.ExifInterface(java.io.ByteArrayInputStream(bytes))
-                when (exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)) {
-                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270
+            val rotationDegrees = runCatching {
+                val exif = ExifInterface(ByteArrayInputStream(bytes))
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
                     else -> 0
                 }
-            } catch (_: Throwable) { 0 }
+            }.getOrDefault(0)
 
             val finalBitmap = if (rotationDegrees != 0) {
                 val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
                 val rotated = Bitmap.createBitmap(sampledBitmap, 0, 0, sampledBitmap.width, sampledBitmap.height, matrix, true)
-                if (rotated != sampledBitmap) sampledBitmap.recycle()
+                if (rotated !== sampledBitmap) sampledBitmap.recycle()
                 rotated
             } else {
                 sampledBitmap
             }
 
-            val out = ByteArrayOutputStream()
-            finalBitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            finalBitmap.recycle()
-            out.toByteArray()
+            compressToJpeg(finalBitmap, JPEG_QUALITY).also { finalBitmap.recycle() }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to process URI image", t)
             null
@@ -111,9 +96,7 @@ object ImageProcessingUtils {
     fun decodeSampledBitmap(data: ByteArray, targetMaxDim: Int = DEFAULT_MAX_DIM): Bitmap? {
         if (data.isEmpty()) return null
         return try {
-            val boundsOptions = BitmapFactory.Options().apply {
-                inJustDecodeBounds = true
-            }
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, boundsOptions)
 
             val width = boundsOptions.outWidth
@@ -135,12 +118,6 @@ object ImageProcessingUtils {
         }
     }
 
-    fun imageDimensions(data: ByteArray): Pair<Int, Int>? {
-        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(data, 0, data.size, options)
-        return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
-    }
-
     fun cropToViewPort(bitmap: Bitmap, rect: Rect, sourceWidth: Int, sourceHeight: Int): Bitmap {
         if (sourceWidth <= 0 || sourceHeight <= 0 || rect.isEmpty) return bitmap
         val left = (rect.left.toLong() * bitmap.width / sourceWidth).toInt().coerceIn(0, bitmap.width - 1)
@@ -151,100 +128,53 @@ object ImageProcessingUtils {
         return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
     }
 
-    fun warpDocument(rawBytes: ByteArray, quad: NormalizedQuad, origW: Int, origH: Int): ByteArray {
+    fun warpDocument(rawBytes: ByteArray, quad: NormalizedQuad): ByteArray {
+        val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
         return try {
-            val corners = CornerPoints(
-                topLeftX = quad.topLeft.x * origW,
-                topLeftY = quad.topLeft.y * origH,
-                topRightX = quad.topRight.x * origW,
-                topRightY = quad.topRight.y * origH,
-                bottomRightX = quad.bottomRight.x * origW,
-                bottomRightY = quad.bottomRight.y * origH,
-                bottomLeftX = quad.bottomLeft.x * origW,
-                bottomLeftY = quad.bottomLeft.y * origH
-            )
-            bridgeWarpDocument(rawBytes, corners, null, null)
-        } catch (t: Throwable) {
-            Log.e(TAG, "Rust bridgeWarpDocument failed, applying fallback crop", t)
-            applyFallbackCrop(rawBytes, quad, origW, origH)
-        }
-    }
-
-    private fun applyFallbackCrop(rawBytes: ByteArray, quad: NormalizedQuad, origW: Int, origH: Int): ByteArray {
-        return try {
-            val bmp = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
-            val x = (minOf(quad.topLeft.x, quad.bottomLeft.x) * bmp.width).toInt().coerceIn(0, bmp.width - 10)
-            val y = (minOf(quad.topLeft.y, quad.topRight.y) * bmp.height).toInt().coerceIn(0, bmp.height - 10)
-            val w = ((maxOf(quad.topRight.x, quad.bottomRight.x) - minOf(quad.topLeft.x, quad.bottomLeft.x)) * bmp.width).toInt().coerceIn(10, bmp.width - x)
-            val h = ((maxOf(quad.bottomLeft.y, quad.bottomRight.y) - minOf(quad.topLeft.y, quad.topRight.y)) * bmp.height).toInt().coerceIn(10, bmp.height - y)
-
-            val cropped = Bitmap.createBitmap(bmp, x, y, w, h)
-            val out = ByteArrayOutputStream()
-            cropped.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            cropped.recycle()
-            bmp.recycle()
-            out.toByteArray()
-        } catch (_: Throwable) {
-            rawBytes
-        }
-    }
-
-    fun applyFallbackFilter(rawBytes: ByteArray, filter: ScanFilter): ByteArray {
-        if (filter == ScanFilter.ORIGINAL) return rawBytes
-        return try {
-            val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
-            val result = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(result)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-            val colorMatrix = when (filter) {
-                ScanFilter.CLEAN_WHITE -> ColorMatrix().apply {
-                    setSaturation(0f)
-                    val scale = 1.35f
-                    val translate = -35f
-                    postConcat(ColorMatrix(floatArrayOf(
-                        scale, 0f, 0f, 0f, translate,
-                        0f, scale, 0f, 0f, translate,
-                        0f, 0f, scale, 0f, translate,
-                        0f, 0f, 0f, 1f, 0f
-                    )))
-                }
-                ScanFilter.BLACK_WHITE -> ColorMatrix().apply {
-                    setSaturation(0f)
-                    val scale = 2.4f
-                    val translate = -140f
-                    postConcat(ColorMatrix(floatArrayOf(
-                        scale, 0f, 0f, 0f, translate,
-                        0f, scale, 0f, 0f, translate,
-                        0f, 0f, scale, 0f, translate,
-                        0f, 0f, 0f, 1f, 0f
-                    )))
-                }
-                ScanFilter.MAGIC_COLOR -> ColorMatrix().apply {
-                    setSaturation(1.3f)
-                    val scale = 1.15f
-                    val translate = -15f
-                    postConcat(ColorMatrix(floatArrayOf(
-                        scale, 0f, 0f, 0f, translate,
-                        0f, scale, 0f, 0f, translate,
-                        0f, 0f, scale, 0f, translate,
-                        0f, 0f, 0f, 1f, 0f
-                    )))
-                }
-                ScanFilter.ORIGINAL -> ColorMatrix()
-            }
-
-            paint.colorFilter = ColorMatrixColorFilter(colorMatrix)
-            canvas.drawBitmap(source, 0f, 0f, paint)
+            val warped = ScanFilterEngine.warpPerspective(source, quad)
+            compressToJpeg(warped, 92).also { warped.recycle() }
+        } finally {
             source.recycle()
-
-            val out = ByteArrayOutputStream()
-            result.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
-            result.recycle()
-            out.toByteArray()
-        } catch (_: Throwable) {
-            rawBytes
         }
+    }
+
+    fun warpAndFilter(rawBytes: ByteArray, quad: NormalizedQuad, filter: ScanFilter): ByteArray {
+        val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
+        val warped = try {
+            ScanFilterEngine.warpPerspective(source, quad)
+        } finally {
+            source.recycle()
+        }
+        if (filter == ScanFilter.ORIGINAL) {
+            return compressToJpeg(warped, 92).also { warped.recycle() }
+        }
+        val filtered = try {
+            ScanFilterEngine.applyFilter(warped, filter)
+        } finally {
+            warped.recycle()
+        }
+        return compressToJpeg(filtered, 92).also { filtered.recycle() }
+    }
+
+    fun applyFilter(rawBytes: ByteArray, filter: ScanFilter): ByteArray {
+        if (filter == ScanFilter.ORIGINAL) return rawBytes
+        val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
+        val filtered = try {
+            ScanFilterEngine.applyFilter(source, filter)
+        } finally {
+            source.recycle()
+        }
+        return compressToJpeg(filtered, 92).also { filtered.recycle() }
+    }
+
+    fun deskewBytes(rawBytes: ByteArray): ByteArray {
+        val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return rawBytes
+        val deskewed = try {
+            ScanFilterEngine.deskewBitmap(source)
+        } finally {
+            source.recycle()
+        }
+        return compressToJpeg(deskewed, 92).also { deskewed.recycle() }
     }
 
     fun rotateJpegBytes90Cw(rawBytes: ByteArray): ByteArray? {
@@ -252,14 +182,17 @@ object ImageProcessingUtils {
             val source = decodeSampledBitmap(rawBytes, DEFAULT_MAX_DIM) ?: return null
             val matrix = Matrix().apply { postRotate(90f) }
             val rotated = Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
-            if (rotated != source) source.recycle()
-            val out = ByteArrayOutputStream()
-            rotated.compress(Bitmap.CompressFormat.JPEG, 90, out)
-            rotated.recycle()
-            out.toByteArray()
+            if (rotated !== source) source.recycle()
+            compressToJpeg(rotated, 92).also { rotated.recycle() }
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to rotate image bytes", t)
             null
         }
+    }
+
+    fun compressToJpeg(bitmap: Bitmap, quality: Int = 92): ByteArray {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+        return out.toByteArray()
     }
 }
