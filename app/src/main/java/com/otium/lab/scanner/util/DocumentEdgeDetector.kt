@@ -44,9 +44,11 @@ object DocumentEdgeDetector {
         thumb.getPixels(pixels, 0, width, 0, 0, width, height)
         if (thumb !== source) thumb.recycle()
 
+        val rCh = IntArray(pixels.size) { (pixels[it] shr 16) and 255 }
+        val gCh = IntArray(pixels.size) { (pixels[it] shr 8) and 255 }
+        val bCh = IntArray(pixels.size) { pixels[it] and 255 }
         val gray = IntArray(pixels.size) { i ->
-            val p = pixels[i]
-            (((p shr 16) and 255) * 77 + ((p shr 8) and 255) * 150 + (p and 255) * 29) shr 8
+            (rCh[i] * 77 + gCh[i] * 150 + bCh[i] * 29) shr 8
         }
         val diagonal = hypot(width.toDouble(), height.toDouble()).toInt() + 1
         val stride = diagonal * 2 + 1
@@ -54,15 +56,34 @@ object DocumentEdgeDetector {
         val cosines = DoubleArray(180) { cos(it * PI / 180.0) }
         val sines = DoubleArray(180) { sin(it * PI / 180.0) }
         var edgeCount = 0
+        fun sobelPair(ch: IntArray, i: Int): Pair<Int, Int> {
+            val gx = ch[i - width + 1] + 2 * ch[i + 1] + ch[i + width + 1] -
+                ch[i - width - 1] - 2 * ch[i - 1] - ch[i + width - 1]
+            val gy = ch[i + width - 1] + 2 * ch[i + width] + ch[i + width + 1] -
+                ch[i - width - 1] - 2 * ch[i - width] - ch[i - width + 1]
+            return gx to gy
+        }
         for (y in 2 until height - 2 step 2) for (x in 2 until width - 2 step 2) {
             val i = y * width + x
-            val gx = gray[i - width + 1] + 2 * gray[i + 1] + gray[i + width + 1] -
-                gray[i - width - 1] - 2 * gray[i - 1] - gray[i + width - 1]
-            val gy = gray[i + width - 1] + 2 * gray[i + width] + gray[i + width + 1] -
-                gray[i - width - 1] - 2 * gray[i - width] - gray[i - width + 1]
-            if (abs(gx) + abs(gy) < 150) continue
+            val (gxL, gyL) = sobelPair(gray, i)
+            val (gxR, gyR) = sobelPair(rCh, i)
+            val (gxG, gyG) = sobelPair(gCh, i)
+            val (gxB, gyB) = sobelPair(bCh, i)
+
+            val magL = abs(gxL) + abs(gyL)
+            val magR = abs(gxR) + abs(gyR)
+            val magG = abs(gxG) + abs(gyG)
+            val magB = abs(gxB) + abs(gyB)
+
+            val (bestGx, bestGy, bestMag) = when (maxOf(magL, magR, magG, magB)) {
+                magR -> Triple(gxR, gyR, magR)
+                magG -> Triple(gxG, gyG, magG)
+                magB -> Triple(gxB, gyB, magB)
+                else -> Triple(gxL, gyL, magL)
+            }
+            if (bestMag < 105) continue
             edgeCount++
-            val angle = ((atan2(gy.toDouble(), gx.toDouble()) * 180 / PI).toInt() + 180) % 180
+            val angle = ((atan2(bestGy.toDouble(), bestGx.toDouble()) * 180 / PI).toInt() + 180) % 180
             for (delta in -2..2) {
                 val a = (angle + delta + 180) % 180
                 val rho = (x * cosines[a] + y * sines[a]).toInt() + diagonal

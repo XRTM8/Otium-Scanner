@@ -62,6 +62,7 @@ fun OtiumApp(
     var activePdfUri by remember { mutableStateOf(initialPdfUri) }
     var activePdfTitle by remember { mutableStateOf(initialPdfTitle ?: "") }
     var showSettings by remember { mutableStateOf(false) }
+    var libraryRefreshTick by remember { mutableIntStateOf(0) }
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var lastBackPressedTime by remember { mutableLongStateOf(0L) }
 
@@ -139,6 +140,18 @@ fun OtiumApp(
                     activePdfUri != null -> ScannerPdfPreviewScreen(
                         uri = activePdfUri!!,
                         title = activePdfTitle,
+                        onPdfModified = { newUri, newTitle, newPages ->
+                            scope.launch(Dispatchers.IO) {
+                                documentStore.addOrUpdateDocument(
+                                    uri = newUri,
+                                    title = newTitle,
+                                    isScanned = true,
+                                    total = newPages
+                                )
+                            }
+                            activePdfUri = newUri
+                            activePdfTitle = newTitle
+                        },
                         onClose = { activePdfUri = null }
                     )
                     scanSession.capturedImageBytes != null -> CropAndFilterScreen(
@@ -197,6 +210,7 @@ fun OtiumApp(
                         ) {
                             LibraryScreen(
                                 documentStore = documentStore,
+                                refreshKey = libraryRefreshTick,
                                 hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
                                 onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
                                 onOpenSettings = { showSettings = true }
@@ -217,6 +231,7 @@ fun OtiumApp(
                             scope.launch { updateManager.downloadUpdate(info).collect { updateState = it } }
                         },
                         onInstallUpdate = { file -> updateManager.installApk(file) },
+                        onLibraryChanged = { libraryRefreshTick++ },
                         onDismiss = { showSettings = false }
                     )
                 }

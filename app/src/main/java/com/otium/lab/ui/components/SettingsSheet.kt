@@ -2,6 +2,8 @@ package com.otium.lab.ui.components
 
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -10,9 +12,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -25,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.otium.lab.BuildConfig
 import com.otium.lab.library.DocumentStore
+import com.otium.lab.library.util.LibraryBackupManager
 import com.otium.lab.ui.theme.AppThemeMode
 import com.otium.lab.ui.theme.ThemePreferences
 import com.otium.lab.update.UpdateManager
@@ -43,12 +48,49 @@ fun SettingsSheet(
     onCheckUpdates: () -> Unit,
     onDownloadUpdate: (com.otium.lab.update.UpdateInfo) -> Unit,
     onInstallUpdate: (java.io.File) -> Unit,
+    onLibraryChanged: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val currentTheme = themePreferences.currentTheme.value
     var storageBytes by remember { mutableLongStateOf(0L) }
+    var isBackingUp by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) {
+            isBackingUp = true
+            scope.launch {
+                val count = runCatching { LibraryBackupManager.exportBackupZip(context, documentStore, uri) }.getOrDefault(-1)
+                isBackingUp = false
+                Toast.makeText(
+                    context,
+                    if (count >= 0) "تم تصدير $count مستند بنجاح" else "تعذر تصدير النسخة الاحتياطية",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            isBackingUp = true
+            scope.launch {
+                val count = runCatching { LibraryBackupManager.importBackupZip(context, documentStore, uri) }.getOrDefault(-1)
+                isBackingUp = false
+                if (count > 0) onLibraryChanged()
+                Toast.makeText(
+                    context,
+                    if (count >= 0) "تمت استعادة $count مستند" else "ملف النسخة الاحتياطية غير صالح",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         storageBytes = withContext(Dispatchers.IO) { documentStore.getStorageUsageBytes() }
@@ -219,6 +261,20 @@ fun SettingsSheet(
                             val next = if (currentTheme == AppThemeMode.AMOLED) AppThemeMode.LIGHT else AppThemeMode.AMOLED
                             themePreferences.setTheme(next)
                         }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    SettingsRow(
+                        icon = Icons.Rounded.Upload,
+                        title = "تصدير نسخة احتياطية (ZIP)",
+                        subtitle = if (isBackingUp) "جارٍ المعالجة..." else "حفظ المستندات والمجلدات في ملف واحد",
+                        onClick = { if (!isBackingUp) exportBackupLauncher.launch("otium-scanner-backup.zip") }
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    SettingsRow(
+                        icon = Icons.Rounded.Download,
+                        title = "استعادة نسخة احتياطية",
+                        subtitle = "استيراد المستندات من ملف ZIP",
+                        onClick = { if (!isBackingUp) importBackupLauncher.launch(arrayOf("application/zip", "*/*")) }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingsRow(

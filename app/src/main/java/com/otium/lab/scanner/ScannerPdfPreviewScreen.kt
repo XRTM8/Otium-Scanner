@@ -9,17 +9,23 @@ import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -77,17 +83,21 @@ private class SafePdfHandle(
 fun ScannerPdfPreviewScreen(
     uri: Uri,
     title: String,
+    onPdfModified: (Uri, String, Int) -> Unit = { _, _, _ -> },
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var pageCount by remember(uri) { mutableIntStateOf(0) }
-    var errorMsg by remember(uri) { mutableStateOf<String?>(null) }
+    var activeUri by remember(uri) { mutableStateOf(uri) }
+    var pageCount by remember(activeUri) { mutableIntStateOf(0) }
+    var errorMsg by remember(activeUri) { mutableStateOf<String?>(null) }
     var isExportingImages by remember { mutableStateOf(false) }
+    var showPageManager by remember { mutableStateOf(false) }
+    var isRebuildingPdf by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var panX by remember { mutableFloatStateOf(0f) }
-    var pdfHandle by remember(uri) { mutableStateOf<SafePdfHandle?>(null) }
-    val pageCache = remember(uri) {
+    var pdfHandle by remember(activeUri) { mutableStateOf<SafePdfHandle?>(null) }
+    val pageCache = remember(activeUri) {
         object : LruCache<Int, Bitmap>(8) {
             override fun entryRemoved(evicted: Boolean, key: Int, oldValue: Bitmap, newValue: Bitmap?) {
                 if (evicted && !oldValue.isRecycled) oldValue.recycle()
@@ -95,13 +105,13 @@ fun ScannerPdfPreviewScreen(
         }
     }
 
-    LaunchedEffect(uri) {
+    LaunchedEffect(activeUri) {
         withContext(Dispatchers.IO) {
             try {
-                val pfd = if (uri.scheme == "file") {
-                    ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
+                val pfd = if (activeUri.scheme == "file") {
+                    ParcelFileDescriptor.open(File(activeUri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
                 } else {
-                    context.contentResolver.openFileDescriptor(uri, "r")
+                    context.contentResolver.openFileDescriptor(activeUri, "r")
                         ?: throw IllegalArgumentException("تعذر فتح الملف")
                 }
                 val handle = SafePdfHandle(pfd, PdfRenderer(pfd))
@@ -113,7 +123,7 @@ fun ScannerPdfPreviewScreen(
         }
     }
 
-    DisposableEffect(uri) {
+    DisposableEffect(activeUri) {
         onDispose {
             val handle = pdfHandle
             pdfHandle = null
@@ -128,9 +138,9 @@ fun ScannerPdfPreviewScreen(
 
     fun shareOrOpenExternal(openExternal: Boolean) {
         try {
-            val shareUri = if (uri.scheme == "file") {
-                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(uri.path ?: ""))
-            } else uri
+            val shareUri = if (activeUri.scheme == "file") {
+                FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(activeUri.path ?: ""))
+            } else activeUri
             val intent = if (openExternal) {
                 Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(shareUri, "application/pdf")
@@ -177,12 +187,20 @@ fun ScannerPdfPreviewScreen(
                     }
                 },
                 actions = {
+                    if (pageCount > 1) {
+                        IconButton(
+                            enabled = !isRebuildingPdf,
+                            onClick = { showPageManager = true }
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = "إدارة الصفحات")
+                        }
+                    }
                     IconButton(
                         enabled = !isExportingImages && pageCount > 0,
                         onClick = {
                             isExportingImages = true
                             scope.launch {
-                                val count = PdfExporter.exportPdfAsJpegs(context, uri, title)
+                                val count = PdfExporter.exportPdfAsJpegs(context, activeUri, title)
                                 isExportingImages = false
                                 Toast.makeText(
                                     context,
@@ -214,7 +232,7 @@ fun ScannerPdfPreviewScreen(
                     .fillMaxSize()
                     .padding(padding)
                     .background(MaterialTheme.colorScheme.background)
-                    .pointerInput(uri) {
+                    .pointerInput(activeUri) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
                             zoomScale = nextScale
@@ -262,6 +280,112 @@ fun ScannerPdfPreviewScreen(
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showPageManager && pageCount > 1) {
+        val editableOrder = remember(activeUri, pageCount) {
+            mutableStateListOf<Int>().apply { addAll(0 until pageCount) }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { if (!isRebuildingPdf) showPageManager = false },
+            containerColor = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "إدارة صفحات المستند (${editableOrder.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 340.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    itemsIndexed(editableOrder, key = { _, pageIdx -> pageIdx }) { pos, pageIdx ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "الصفحة ${pageIdx + 1}",
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    enabled = pos > 0 && !isRebuildingPdf,
+                                    onClick = {
+                                        val item = editableOrder.removeAt(pos)
+                                        editableOrder.add(pos - 1, item)
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.ArrowUpward, contentDescription = "أعلى")
+                                }
+                                IconButton(
+                                    enabled = pos < editableOrder.lastIndex && !isRebuildingPdf,
+                                    onClick = {
+                                        val item = editableOrder.removeAt(pos)
+                                        editableOrder.add(pos + 1, item)
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.ArrowDownward, contentDescription = "أسفل")
+                                }
+                                IconButton(
+                                    enabled = editableOrder.size > 1 && !isRebuildingPdf,
+                                    onClick = { editableOrder.removeAt(pos) }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Delete,
+                                        contentDescription = "حذف الصفحة",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Button(
+                    enabled = !isRebuildingPdf && editableOrder.isNotEmpty(),
+                    onClick = {
+                        val orderSnapshot = editableOrder.toList()
+                        isRebuildingPdf = true
+                        scope.launch {
+                            try {
+                                pdfHandle?.closeSafely()
+                                pdfHandle = null
+                                pageCache.evictAll()
+                                val rebuilt = PdfExporter.rebuildPdfWithPageOrder(context, activeUri, orderSnapshot)
+                                val newUri = Uri.fromFile(rebuilt)
+                                onPdfModified(newUri, rebuilt.nameWithoutExtension, orderSnapshot.size)
+                                activeUri = newUri
+                                showPageManager = false
+                                Toast.makeText(context, "تم تحديث صفحات المستند", Toast.LENGTH_SHORT).show()
+                            } catch (t: Throwable) {
+                                Toast.makeText(context, "تعذر تعديل الصفحات: ${t.localizedMessage ?: ""}", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                isRebuildingPdf = false
+                            }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (isRebuildingPdf) "جارٍ الحفظ..." else "حفظ الترتيب والحذف", fontWeight = FontWeight.Bold)
+                }
+                Spacer(modifier = Modifier.height(14.dp))
             }
         }
     }

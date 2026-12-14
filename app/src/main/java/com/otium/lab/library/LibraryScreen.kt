@@ -38,6 +38,7 @@ import java.io.File
 @Composable
 fun LibraryScreen(
     documentStore: DocumentStore,
+    refreshKey: Int = 0,
     hasUpdateBadge: Boolean = false,
     onOpenPdf: (Uri, String) -> Unit,
     onOpenSettings: () -> Unit
@@ -59,7 +60,7 @@ fun LibraryScreen(
     var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
     var isMerging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(refreshKey) {
         documents = withContext(Dispatchers.IO) { documentStore.getDocuments() }
         isInitialLoading = false
     }

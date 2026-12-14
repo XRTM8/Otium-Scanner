@@ -292,4 +292,69 @@ object PdfExporter {
         }
         exported
     }
+
+    suspend fun rebuildPdfWithPageOrder(
+        context: Context,
+        uri: Uri,
+        pageIndices: List<Int>
+    ): File = withContext(Dispatchers.IO) {
+        if (pageIndices.isEmpty()) throw IllegalArgumentException("يجب بقاء صفحة واحدة على الأقل")
+        val pfd = if (uri.scheme == "file") {
+            ParcelFileDescriptor.open(File(uri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
+        } else {
+            context.contentResolver.openFileDescriptor(uri, "r")
+                ?: throw IllegalStateException("تعذر فتح ملف PDF")
+        }
+
+        val docsDir = File(context.filesDir, "scans").apply { if (!exists()) mkdirs() }
+        val targetFile = if (uri.scheme == "file" && uri.path?.startsWith(docsDir.absolutePath) == true) {
+            File(uri.path!!)
+        } else {
+            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            File(docsDir, "مستند_معدل_$timeStamp.pdf")
+        }
+        val stagingFile = File(docsDir, ".${targetFile.name}.partial")
+        val pdfDocument = PdfDocument()
+        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+
+        try {
+            pfd.use { fd ->
+                PdfRenderer(fd).use { renderer ->
+                    var outNum = 0
+                    for (srcIdx in pageIndices) {
+                        if (srcIdx !in 0 until renderer.pageCount) continue
+                        outNum++
+                        val page = renderer.openPage(srcIdx)
+                        try {
+                            val targetW = 1400
+                            val targetH = (targetW * (page.height.toFloat() / page.width.coerceAtLeast(1))).toInt().coerceAtLeast(100)
+                            val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val info = PdfDocument.PageInfo.Builder(page.width.coerceAtLeast(100), page.height.coerceAtLeast(100), outNum).create()
+                            val outPage = pdfDocument.startPage(info)
+                            outPage.canvas.drawBitmap(bmp, null, Rect(0, 0, info.pageWidth, info.pageHeight), paint)
+                            pdfDocument.finishPage(outPage)
+                            bmp.recycle()
+                        } finally {
+                            page.close()
+                        }
+                    }
+                    if (outNum == 0) throw IllegalStateException("لا توجد صفحات صالحة للحفظ")
+                }
+            }
+            FileOutputStream(stagingFile).use { pdfDocument.writeTo(it) }
+            if (targetFile.exists() && targetFile.absolutePath == stagingFile.absolutePath) {
+                throw IllegalStateException("مسار حفظ غير صالح")
+            }
+            if (!stagingFile.renameTo(targetFile)) {
+                stagingFile.copyTo(targetFile, overwrite = true)
+                stagingFile.delete()
+            }
+            targetFile
+        } finally {
+            pdfDocument.close()
+            if (stagingFile.exists()) stagingFile.delete()
+        }
+    }
 }
