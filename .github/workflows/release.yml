@@ -51,9 +51,19 @@ jobs:
       - name: Run Android Unit Tests
         run: ./gradlew testReleaseUnitTest --no-daemon --stacktrace
 
+      - name: Decode Release Keystore
+        run: |
+          if [ -z "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" ]; then
+            echo "ERROR: ANDROID_KEYSTORE_BASE64 secret is missing!"
+            exit 1
+          fi
+          mkdir -p app/signing
+          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 --decode > app/signing/otium-scanner-release.jks
+
       - name: Build Android Release APKs (ARM64-v8a + Universal)
         run: ./gradlew assembleRelease --no-daemon --stacktrace
         env:
+          ANDROID_KEYSTORE_PATH: signing/otium-scanner-release.jks
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

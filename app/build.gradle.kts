@@ -40,7 +40,7 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystorePath = signingProp("ANDROID_KEYSTORE_PATH", "storeFile") ?: "signing/otium-lab.jks"
+            val keystorePath = signingProp("ANDROID_KEYSTORE_PATH", "storeFile") ?: "signing/otium-scanner-release.jks"
             val keystoreFile = file(keystorePath)
             val storePass = signingProp("ANDROID_KEYSTORE_PASSWORD", "storePassword")
             val alias = signingProp("ANDROID_KEY_ALIAS", "keyAlias")
