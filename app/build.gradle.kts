@@ -1,3 +1,6 @@
+import com.android.build.api.variant.FilterConfiguration
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -6,9 +9,20 @@ plugins {
 
 val versionMajor = 2
 val versionMinor = 0
-val versionPatch = 0
+val versionPatch = 1
 val baseVersionCode = (versionMajor * 1_000_000) + (versionMinor * 10_000) + (versionPatch * 100)
 val appVersionName = "$versionMajor.$versionMinor.$versionPatch"
+
+val signingProps = Properties().apply {
+    val propsFile = rootProject.file("signing.properties")
+    if (propsFile.exists()) {
+        propsFile.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(envKey: String, propKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: signingProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
 
 android {
     namespace = "com.otium.lab"
@@ -26,27 +40,24 @@ android {
 
     signingConfigs {
         create("release") {
-            val keystoreFile = file("signing/otium-lab.jks")
-            val storePass = System.getenv("ANDROID_KEYSTORE_PASSWORD")
-            val alias = System.getenv("ANDROID_KEY_ALIAS")
-            val keyPass = System.getenv("ANDROID_KEY_PASSWORD")
-            if (keystoreFile.exists() && !storePass.isNullOrBlank() && !alias.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+            val keystorePath = signingProp("ANDROID_KEYSTORE_PATH", "storeFile") ?: "signing/otium-lab.jks"
+            val keystoreFile = file(keystorePath)
+            val storePass = signingProp("ANDROID_KEYSTORE_PASSWORD", "storePassword")
+            val alias = signingProp("ANDROID_KEY_ALIAS", "keyAlias")
+            val keyPass = signingProp("ANDROID_KEY_PASSWORD", "keyPassword")
+
+            if (keystoreFile.exists() && storePass != null && alias != null && keyPass != null) {
                 storeFile = keystoreFile
                 storePassword = storePass
                 keyAlias = alias
                 keyPassword = keyPass
-            } else {
-                val debugSigning = getByName("debug")
-                storeFile = debugSigning.storeFile
-                storePassword = debugSigning.storePassword
-                keyAlias = debugSigning.keyAlias
-                keyPassword = debugSigning.keyPassword
             }
         }
     }
 
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -66,6 +77,15 @@ android {
         }
     }
 
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a")
+            isUniversalApk = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -80,6 +100,38 @@ android {
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+// Enforce strict release signing (never allow unsigned or debug-signed release APKs)
+gradle.taskGraph.whenReady {
+    val buildingReleaseApk = allTasks.any {
+        it.path == ":app:packageRelease" || it.path == ":app:assembleRelease"
+    }
+    if (buildingReleaseApk) {
+        val rel = android.signingConfigs.getByName("release")
+        if (rel.storeFile == null || !rel.storeFile!!.exists() ||
+            rel.storePassword.isNullOrBlank() || rel.keyAlias.isNullOrBlank() || rel.keyPassword.isNullOrBlank()
+        ) {
+            throw GradleException(
+                "Release signing credentials missing! Provide ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, " +
+                    "and ANDROID_KEY_PASSWORD via environment variables or gitignored signing.properties."
+            )
+        }
+    }
+}
+
+// Monotonic versionCode per ABI so arm64-v8a is preferred over universal
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.find { it.filterType == FilterConfiguration.FilterType.ABI }?.identifier
+            val abiOffset = when (abi) {
+                "arm64-v8a" -> 2
+                else -> 1
+            }
+            output.versionCode.set(baseVersionCode + abiOffset)
+        }
     }
 }
 

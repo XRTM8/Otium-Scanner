@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v2.0.0)'
+        description: 'Release Tag (e.g. v2.0.1)'
         required: false
         default: ''
       release_notes:
@@ -51,7 +51,7 @@ jobs:
       - name: Run Android Unit Tests
         run: ./gradlew testReleaseUnitTest --no-daemon --stacktrace
 
-      - name: Build Android Release APK
+      - name: Build Android Release APKs (ARM64-v8a + Universal)
         run: ./gradlew assembleRelease --no-daemon --stacktrace
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -66,7 +66,7 @@ jobs:
           elif [[ "${{ github.ref }}" == refs/tags/* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
           else
-            TAG="v2.0.0"
+            TAG="v2.0.1"
           fi
           VERSION="${TAG#v}"
           echo "tag=${TAG}" >> $GITHUB_OUTPUT
@@ -86,15 +86,19 @@ jobs:
             ## Otium Scanner Release (${{ steps.vars.outputs.tag }})
 
             ### Artifacts
-            - **Otium-Scanner_${{ steps.vars.outputs.version }}.apk** (100% Pure Kotlin, Universal)
+            - **Otium-Scanner_${{ steps.vars.outputs.version }}_arm64-v8a.apk** (Optimized for 64-bit Android devices)
+            - **Otium-Scanner_${{ steps.vars.outputs.version }}_universal.apk** (Compatible with all Android ABIs)
             - **latest.json** (Static feed for in-app updater with SHA-256 verification)
 
-            ### Integrity
+            ### Integrity & Security
             - Package ID: `com.otium.scanner`
-            - SHA-256 checksum verified before install
+            - Strictly release-signed (`isDebuggable = false`, R8 minified, zero debug fallback)
+            - SHA-256 checksums verified before install
           files: |
-            dist/Otium-Scanner_${{ steps.vars.outputs.version }}.apk
-            dist/Otium-Scanner_${{ steps.vars.outputs.version }}.apk.sha256
+            dist/Otium-Scanner_${{ steps.vars.outputs.version }}_arm64-v8a.apk
+            dist/Otium-Scanner_${{ steps.vars.outputs.version }}_arm64-v8a.apk.sha256
+            dist/Otium-Scanner_${{ steps.vars.outputs.version }}_universal.apk
+            dist/Otium-Scanner_${{ steps.vars.outputs.version }}_universal.apk.sha256
             dist/latest.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

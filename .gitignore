@@ -27,6 +27,7 @@ dist/
 Cargo.lock.backup
 **/*.rs.bk
 
-# Signing keys (keep out of version control)
+# Signing keys & local properties (keep out of version control)
 *.jks
 *.keystore
+signing.properties
