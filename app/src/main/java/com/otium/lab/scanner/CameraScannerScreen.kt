@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.*
@@ -56,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 
 @Composable
@@ -123,6 +125,11 @@ fun CameraScannerScreen(
     var outlierFrames by remember { mutableIntStateOf(0) }
     var analysisSize by remember { mutableStateOf(Pair(1, 1)) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val isAnalyzerActive = remember { AtomicBoolean(true) }
+
+    BackHandler(enabled = idCardModeEnabled && idCardFrontBytes != null) {
+        idCardFrontBytes = null
+    }
 
     fun triggerCapture() {
         val capture = imageCapture ?: return
@@ -172,7 +179,9 @@ fun CameraScannerScreen(
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
             analysis.setAnalyzer(analysisExecutor, ScannerLiveAnalyzer { result, size, sharp, lowLight ->
+                if (!isAnalyzerActive.get()) return@ScannerLiveAnalyzer
                 scope.launch(Dispatchers.Main) {
+                    if (!isAnalyzerActive.get()) return@launch
                     analysisSize = size
                     isFrameSharp = sharp
                     isLowLight = lowLight
@@ -231,7 +240,9 @@ fun CameraScannerScreen(
     }
 
     DisposableEffect(lifecycleOwner) {
+        isAnalyzerActive.set(true)
         onDispose {
+            isAnalyzerActive.set(false)
             try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
             analysisExecutor.shutdown()
         }

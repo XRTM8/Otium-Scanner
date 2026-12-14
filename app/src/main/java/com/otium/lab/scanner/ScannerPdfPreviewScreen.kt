@@ -12,7 +12,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -249,14 +252,28 @@ fun ScannerPdfPreviewScreen(
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
                         .pointerInput(activeUri) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val nextScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                                zoomScale = nextScale
-                                if (nextScale > 1f) {
-                                    panX = (panX + pan.x).coerceIn(-600f, 600f)
-                                } else {
-                                    panX = 0f
-                                }
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2 || zoomScale > 1.02f) {
+                                        val zoomChange = event.calculateZoom()
+                                        val panChange = event.calculatePan()
+                                        if (zoomChange != 1f || (zoomScale > 1.02f && panChange != androidx.compose.ui.geometry.Offset.Zero)) {
+                                            val nextScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
+                                            zoomScale = nextScale
+                                            panX = if (nextScale > 1f) {
+                                                (panX + panChange.x).coerceIn(-600f, 600f)
+                                            } else {
+                                                0f
+                                            }
+                                            if (pressedCount >= 2) {
+                                                event.changes.forEach { it.consume() }
+                                            }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
                             }
                         }
                         .graphicsLayer(

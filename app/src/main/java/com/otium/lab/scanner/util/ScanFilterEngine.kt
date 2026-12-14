@@ -104,7 +104,6 @@ object ScanFilterEngine {
         source.getPixels(pixels, 0, w, 0, 0, w, h)
 
         val (bw, bh, bgR, bgG, bgB) = estimateRgbBackground(pixels, w, h)
-        val out = IntArray(total)
 
         for (y in 0 until h) {
             val rowOff = y * w
@@ -142,7 +141,7 @@ object ScanFilterEngine {
                 val maxC = max(nr, max(ng, nb))
                 val chroma = maxC - minC
 
-                out[rowOff + x] = if (minC > 205f && chroma < 30f) {
+                pixels[rowOff + x] = if (minC > 205f && chroma < 30f) {
                     (a shl 24) or 0x00FFFFFF
                 } else {
                     val luma = 0.299f * nr + 0.587f * ng + 0.114f * nb
@@ -162,7 +161,7 @@ object ScanFilterEngine {
             }
         }
 
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     fun cleanWhiteFilter(source: Bitmap): Bitmap {
@@ -204,7 +203,6 @@ object ScanFilterEngine {
         val whiteCut = 205f
         val blackCut = 55f
         val sharpAmount = 0.30f
-        val out = IntArray(total)
 
         for (y in 0 until h) {
             val rowOff = y * w
@@ -227,11 +225,11 @@ object ScanFilterEngine {
                     }
                 }
                 val a = pixels[idx] ushr 24
-                out[idx] = (a shl 24) or (v shl 16) or (v shl 8) or v
+                pixels[idx] = (a shl 24) or (v shl 16) or (v shl 8) or v
             }
         }
 
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /**
@@ -295,7 +293,6 @@ object ScanFilterEngine {
 
         val radius = (min(w, h) / 40).coerceIn(10, 28)
         val k = 0.18
-        val out = IntArray(total)
 
         for (y in 0 until h) {
             val y0 = max(0, y - radius)
@@ -326,11 +323,11 @@ object ScanFilterEngine {
                     else -> (((valF - (thresh - 10.0)) / 20.0) * 255.0).roundToInt().coerceIn(0, 255)
                 }
                 val a = pixels[rowOff + x] ushr 24
-                out[rowOff + x] = (a shl 24) or (v shl 16) or (v shl 8) or v
+                pixels[rowOff + x] = (a shl 24) or (v shl 16) or (v shl 8) or v
             }
         }
 
-        return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
     }
 
     /**
