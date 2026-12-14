@@ -327,7 +327,7 @@ fun CameraScannerScreen(
         ) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(bottom = 14.dp)
+                modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
@@ -399,14 +399,16 @@ private fun CaptureModeChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) primaryColor else Color.Transparent)
+            .background(if (selected) Color.White else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 7.dp)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
-            color = if (selected) MaterialTheme.colorScheme.onPrimary else Color.White,
-            fontSize = 12.sp,
+            maxLines = 1,
+            softWrap = false,
+            color = if (selected) Color.Black else Color.White,
+            fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )
     }

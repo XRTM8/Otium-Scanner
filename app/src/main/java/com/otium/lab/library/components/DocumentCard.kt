@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.lab.library.StoredDocument
 import com.otium.lab.library.util.PdfThumbnailLoader
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -47,6 +48,16 @@ fun DocumentCard(
     var thumbnail by remember(doc.uriString) { mutableStateOf<Bitmap?>(null) }
     val dateStr = remember(doc.timestamp) {
         SimpleDateFormat("dd MMM yyyy · hh:mm a", Locale.getDefault()).format(Date(doc.timestamp))
+    }
+    val sizeStr = remember(doc.uriString) {
+        if (doc.uri.scheme == "file") {
+            val bytes = File(doc.uri.path ?: "").takeIf { it.exists() }?.length() ?: 0L
+            when {
+                bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+                bytes > 0L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+                else -> ""
+            }
+        } else ""
     }
 
     LaunchedEffect(doc.uriString) {
@@ -131,7 +142,7 @@ fun DocumentCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = dateStr,
+                    text = if (sizeStr.isNotEmpty()) "$sizeStr · $dateStr" else dateStr,
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

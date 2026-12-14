@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.otium.lab.library.components.*
 import com.otium.lab.scanner.PdfExporter
+import com.otium.lab.ui.components.ZoetPill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,6 +42,7 @@ fun LibraryScreen(
     refreshKey: Int = 0,
     hasUpdateBadge: Boolean = false,
     onOpenPdf: (Uri, String) -> Unit,
+    onStartScan: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     val context = LocalContext.current
@@ -210,10 +212,11 @@ fun LibraryScreen(
                             )
                         }
                         if (documents.size > 1) {
-                            FilterChip(
+                            Spacer(modifier = Modifier.width(8.dp))
+                            ZoetPill(
+                                label = if (sortByName) "أبجدي" else "الأحدث",
                                 selected = sortByName,
-                                onClick = { sortByName = !sortByName },
-                                label = { Text(if (sortByName) "أبجدي" else "الأحدث", fontSize = 12.sp) }
+                                onClick = { sortByName = !sortByName }
                             )
                         }
                     }
@@ -223,40 +226,27 @@ fun LibraryScreen(
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         item {
-                            FilterChip(
+                            ZoetPill(
+                                label = "كل المجلدات",
                                 selected = selectedFolder == null,
-                                onClick = { selectedFolder = null },
-                                label = { Text("كل المجلدات", fontSize = 12.sp) }
+                                onClick = { selectedFolder = null }
                             )
                         }
                         items(folders) { folder ->
                             val isSelectedFolder = selectedFolder == folder
-                            Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
-                                color = if (isSelectedFolder) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelectedFolder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                                ),
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { selectedFolder = if (isSelectedFolder) null else folder },
-                                    onLongClick = { folderToManage = folder }
-                                )
-                            ) {
-                                Text(
-                                    text = folder,
-                                    fontSize = 12.sp,
-                                    color = if (isSelectedFolder) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                                )
-                            }
+                            ZoetPill(
+                                label = folder,
+                                selected = isSelectedFolder,
+                                onClick = { selectedFolder = if (isSelectedFolder) null else folder },
+                                onLongClick = { folderToManage = folder }
+                            )
                         }
                     }
                 }
             }
             if (!isInitialLoading) {
                 if (filtered.isEmpty()) {
-                    item { EmptyLibraryState() }
+                    item { EmptyLibraryState(onStartScan = onStartScan, modifier = Modifier.fillParentMaxHeight(0.68f)) }
                 } else {
                     items(filtered, key = { it.uriString }) { doc ->
                         val isSelected = doc.uriString in selectedUris
@@ -345,6 +335,9 @@ fun LibraryScreen(
         var newFolderName by remember(folderName) { mutableStateOf(folderName) }
         AlertDialog(
             onDismissRequest = { folderToManage = null },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp,
             title = { Text("إدارة المجلد", fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(

@@ -243,7 +243,7 @@ fun SignaturePlacementDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Scaffold(
-            containerColor = Color(0xFF0B111E),
+            containerColor = Color.Black,
             topBar = {
                 Row(
                     modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),

@@ -37,6 +37,7 @@ import com.otium.lab.scanner.components.DocumentSaveNameDialog
 import com.otium.lab.scanner.components.SignaturePadDialog
 import com.otium.lab.scanner.components.SignaturePlacementDialog
 import com.otium.lab.scanner.model.ScanFilter
+import com.otium.lab.ui.components.ZoetPill
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -117,14 +118,14 @@ fun ScanReviewScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(ScanFilter.entries) { filter ->
-                    FilterChip(
+                    ZoetPill(
+                        label = "الكل: ${filter.labelAr}",
                         selected = activeBatchFilter == filter,
                         enabled = !isBusy && pages.isNotEmpty(),
                         onClick = {
                             activeBatchFilter = filter
                             onApplyFilterAll(filter)
-                        },
-                        label = { Text("الكل: ${filter.labelAr}") }
+                        }
                     )
                 }
             }

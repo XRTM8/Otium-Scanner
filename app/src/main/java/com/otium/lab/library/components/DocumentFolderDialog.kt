@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.ui.components.ZoetPill
 
 @Composable
 fun DocumentFolderDialog(
@@ -40,12 +41,15 @@ fun DocumentFolderDialog(
                 )
                 if (choices.isNotEmpty()) {
                     @OptIn(ExperimentalLayoutApi::class)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         choices.forEach { suggestion ->
-                            FilterChip(
+                            ZoetPill(
+                                label = suggestion,
                                 selected = folderName == suggestion,
-                                onClick = { folderName = suggestion },
-                                label = { Text(suggestion, fontSize = 11.sp) }
+                                onClick = { folderName = suggestion }
                             )
                         }
                     }
@@ -53,13 +57,24 @@ fun DocumentFolderDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(folderName.trim()) }) {
-                Text("حفظ")
+            Button(
+                onClick = { onConfirm(folderName.trim()) },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("حفظ", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("إلغاء") }
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         },
-        shape = RoundedCornerShape(20.dp)
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
     )
 }

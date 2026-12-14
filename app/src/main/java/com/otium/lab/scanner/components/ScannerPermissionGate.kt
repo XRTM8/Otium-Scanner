@@ -24,7 +24,7 @@ fun ScannerPermissionGate(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF0A0F1D))
+            .background(MaterialTheme.colorScheme.background)
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -32,30 +32,37 @@ fun ScannerPermissionGate(
             Icon(
                 Icons.Rounded.CameraAlt,
                 contentDescription = null,
-                tint = primaryColor,
-                modifier = Modifier.size(64.dp)
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(56.dp)
             )
             Spacer(modifier = Modifier.height(18.dp))
             Text(
-                "يتطلب ماسح المستندات إذن الكاميرا",
-                color = Color.White,
+                text = "يتطلب الماسح إذن الكاميرا",
+                color = MaterialTheme.colorScheme.onBackground,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                "يرجى منح الإذن للتمكن من مسح الكتب والمستندات الورقية ضوئياً بدقة فائقة",
-                color = Color.Gray,
+                text = "يرجى منح الإذن لتصوير المستندات ومعالجتها محلياً",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(24.dp))
             Button(
                 onClick = onRequestPermission,
-                colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                shape = RoundedCornerShape(12.dp)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                shape = RoundedCornerShape(14.dp)
             ) {
-                Text("منح إذن الكاميرا", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "منح إذن الكاميرا",
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    fontWeight = FontWeight.Bold
+                )
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.lab.scanner.PdfExportQuality
 import com.otium.lab.scanner.PdfPageSize
+import com.otium.lab.ui.components.ZoetPill
 
 @Composable
 fun DocumentSaveNameDialog(
@@ -61,25 +62,27 @@ fun DocumentSaveNameDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (onConfirmWithOptions != null) {
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                     Text("جودة التصدير:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfExportQuality.entries.forEach { q ->
-                            FilterChip(
+                            ZoetPill(
+                                label = q.labelAr,
                                 selected = selectedQuality == q,
-                                onClick = { selectedQuality = q },
-                                label = { Text(q.labelAr, fontSize = 11.sp) }
+                                onClick = { selectedQuality = q }
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text("مقاس الصفحة:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfPageSize.entries.forEach { s ->
-                            FilterChip(
+                            ZoetPill(
+                                label = s.labelAr,
                                 selected = selectedPageSize == s,
-                                onClick = { selectedPageSize = s },
-                                label = { Text(s.labelAr, fontSize = 11.sp) }
+                                onClick = { selectedPageSize = s }
                             )
                         }
                     }
@@ -109,6 +112,7 @@ fun DocumentSaveNameDialog(
             }
         },
         shape = RoundedCornerShape(20.dp),
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
     )
 }

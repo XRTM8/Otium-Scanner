@@ -213,6 +213,10 @@ fun OtiumApp(
                                 refreshKey = libraryRefreshTick,
                                 hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
                                 onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
+                                onStartScan = {
+                                    scanSession.clearSession()
+                                    currentDestination = AppDestination.SCANNER
+                                },
                                 onOpenSettings = { showSettings = true }
                             )
                         }
