@@ -14,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.otium.lab.R
 
 @Composable
 fun ScannerBottomBar(
@@ -44,7 +46,7 @@ fun ScannerBottomBar(
         ) {
             Icon(
                 Icons.Rounded.PhotoLibrary,
-                contentDescription = "معرض الصور",
+                contentDescription = stringResource(R.string.scanner_gallery),
                 tint = Color.White,
                 modifier = Modifier.size(24.dp)
             )
@@ -94,7 +96,7 @@ fun ScannerBottomBar(
             ) {
                 Icon(
                     Icons.Rounded.Check,
-                    contentDescription = "إنهاء وحفظ",
+                    contentDescription = stringResource(R.string.scanner_finish_save),
                     tint = Color.Black,
                     modifier = Modifier.size(26.dp)
                 )

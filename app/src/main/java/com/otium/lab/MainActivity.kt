@@ -18,6 +18,7 @@ class MainActivity : ComponentActivity() {
     private var incomingPdfUri by mutableStateOf<Uri?>(null)
     private var incomingPdfTitle by mutableStateOf<String?>(null)
     private var incomingImageUris by mutableStateOf<List<Uri>>(emptyList())
+    private var launchQuickScan by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,7 +29,9 @@ class MainActivity : ComponentActivity() {
                 initialPdfUri = incomingPdfUri,
                 initialPdfTitle = incomingPdfTitle,
                 incomingImageUris = incomingImageUris,
-                onConsumedIncomingImages = { incomingImageUris = emptyList() }
+                onConsumedIncomingImages = { incomingImageUris = emptyList() },
+                launchQuickScan = launchQuickScan,
+                onConsumedQuickScan = { launchQuickScan = false }
             )
         }
     }
@@ -42,6 +45,9 @@ class MainActivity : ComponentActivity() {
     private fun handleIntent(intent: Intent?) {
         if (intent == null) return
         when (intent.action) {
+            ACTION_SCAN_TO_PDF, ACTION_QUICK_SCAN -> {
+                launchQuickScan = true
+            }
             Intent.ACTION_SEND -> {
                 val uri = getParcelableUri(intent, Intent.EXTRA_STREAM) ?: return
                 incomingImageUris = listOf(uri)
@@ -79,5 +85,10 @@ class MainActivity : ComponentActivity() {
         } else {
             intent.getParcelableArrayListExtra<Uri>(key).orEmpty()
         }
+    }
+
+    companion object {
+        const val ACTION_SCAN_TO_PDF = "com.otium.scanner.action.SCAN_TO_PDF"
+        const val ACTION_QUICK_SCAN = "com.otium.scanner.action.QUICK_SCAN"
     }
 }

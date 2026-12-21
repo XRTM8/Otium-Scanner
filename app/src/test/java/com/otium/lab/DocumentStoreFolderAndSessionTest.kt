@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.scanner.ScanSessionState
+import com.otium.lab.scanner.store.ScanDraftStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -52,7 +53,7 @@ class DocumentStoreFolderAndSessionTest {
     fun quickStageRemoveAndClearSessionLeaveZeroRawLeaks() = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
         val store = DocumentStore(context)
-        val sessionDir = File(context.cacheDir, "scan_session").apply {
+        val sessionDir = File(context.filesDir, ScanDraftStorage.DRAFT_DIR_NAME).apply {
             if (exists()) deleteRecursively()
         }
         val session = ScanSessionState(context, CoroutineScope(Dispatchers.Unconfined), store)
@@ -84,11 +85,13 @@ class DocumentStoreFolderAndSessionTest {
         assertEquals(0, sessionDir.listFiles()?.size ?: 0)
         assertFalse(session.isReviewingBatch)
 
-        // Verify DocumentStore persists totalPages accurately
+        // Verify DocumentStore persists totalPages accurately and emits reactive changes
+        val versionBefore = store.changes.value
         val scansDir = File(context.filesDir, "scans").apply { mkdirs() }
         val dummyPdf = File(scansDir, "total_pages_check.pdf").apply { writeText("%PDF-1.4\n") }
         val uri = Uri.fromFile(dummyPdf)
         store.addOrUpdateDocument(uri, "TotalPagesTest", isScanned = true, total = 5)
+        assertTrue(store.changes.value > versionBefore)
         val stored = store.getDocuments().first { it.uri == uri }
         assertEquals(5, stored.totalPages)
         store.deleteDocument(stored)

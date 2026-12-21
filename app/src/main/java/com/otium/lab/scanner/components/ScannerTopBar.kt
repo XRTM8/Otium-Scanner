@@ -17,9 +17,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
 @Composable
 fun ScannerTopBar(
@@ -57,7 +59,7 @@ fun ScannerTopBar(
             ) {
                 Icon(
                     Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "رجوع",
+                    contentDescription = stringResource(R.string.back),
                     tint = Color.White
                 )
             }
@@ -71,7 +73,7 @@ fun ScannerTopBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Exposure,
-                        contentDescription = "تعديل الإضاءة",
+                        contentDescription = stringResource(R.string.scanner_exposure),
                         tint = if (showExposure) activeHudColor else Color.White,
                         modifier = Modifier.size(20.dp)
                     )
@@ -84,7 +86,7 @@ fun ScannerTopBar(
                 ) {
                     Icon(
                         imageVector = if (showGrid) Icons.Rounded.GridOn else Icons.Rounded.GridOff,
-                        contentDescription = "شبكة المحاذاة",
+                        contentDescription = stringResource(R.string.scanner_grid),
                         tint = if (showGrid) activeHudColor else Color.White,
                         modifier = Modifier.size(20.dp)
                     )
@@ -97,7 +99,7 @@ fun ScannerTopBar(
                 ) {
                     Icon(
                         imageVector = if (isFlashOn) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = "الفلاش",
+                        contentDescription = stringResource(R.string.scanner_flash),
                         tint = if (isFlashOn) Color(0xFFFBBF24) else Color.White,
                         modifier = Modifier.size(20.dp)
                     )
@@ -111,7 +113,11 @@ fun ScannerTopBar(
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
         ) {
             Text(
-                text = statusText ?: if (pageCount > 0) "تم التقاط $pageCount صفحة" else "وجّه الكاميرا نحو المستند",
+                text = statusText ?: if (pageCount > 0) {
+                    stringResource(R.string.scanner_captured_count, pageCount)
+                } else {
+                    stringResource(R.string.scanner_point_hint)
+                },
                 color = if (statusText != null || pageCount > 0) activeHudColor else Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,

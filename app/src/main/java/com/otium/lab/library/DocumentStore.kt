@@ -9,11 +9,22 @@ import com.otium.lab.core.database.OtiumDbHelper
 import com.otium.lab.library.util.DocumentExporter
 import com.otium.lab.library.util.DocumentNameResolver
 import com.otium.lab.library.util.PdfThumbnailLoader
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.io.File
 
 class DocumentStore(private val context: Context) {
 
     private val dbHelper = OtiumDbHelper.getInstance(context)
+    private val _changes = MutableStateFlow(0)
+    /** Emits a monotonically increasing version whenever documents or folders mutate. */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
+
+    fun notifyChanged() {
+        _changes.update { it + 1 }
+    }
 
     companion object {
         fun resolveDisplayName(context: Context, uri: Uri): String =
@@ -122,6 +133,7 @@ class DocumentStore(private val context: Context) {
             put(OtiumDbHelper.COL_DOC_FOLDER, existing?.folder ?: "")
         }
         db.insertWithOnConflict(OtiumDbHelper.TABLE_DOCUMENTS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        notifyChanged()
     }
 
     fun updateFolder(uri: Uri, folder: String) {
@@ -135,6 +147,7 @@ class DocumentStore(private val context: Context) {
             addOrUpdateDocument(uri)
             db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         }
+        notifyChanged()
     }
 
     fun renameFolder(oldName: String, newName: String): Int {
@@ -142,14 +155,18 @@ class DocumentStore(private val context: Context) {
         if (oldName.isBlank() || cleanNew.isBlank() || oldName == cleanNew) return 0
         val db = dbHelper.writableDatabase
         val values = ContentValues().apply { put(OtiumDbHelper.COL_DOC_FOLDER, cleanNew) }
-        return db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(oldName))
+        val updated = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(oldName))
+        if (updated > 0) notifyChanged()
+        return updated
     }
 
     fun deleteFolder(folderName: String): Int {
         if (folderName.isBlank()) return 0
         val db = dbHelper.writableDatabase
         val values = ContentValues().apply { put(OtiumDbHelper.COL_DOC_FOLDER, "") }
-        return db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(folderName))
+        val updated = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_FOLDER} = ?", arrayOf(folderName))
+        if (updated > 0) notifyChanged()
+        return updated
     }
 
     private fun getDocument(uri: Uri): StoredDocument? {
@@ -173,6 +190,7 @@ class DocumentStore(private val context: Context) {
         }
         val updated = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         if (updated == 0) addOrUpdateDocument(uri = uri, page = page, total = total, offset = offset)
+        else notifyChanged()
     }
 
     fun deleteDocument(doc: StoredDocument): Boolean {
@@ -183,7 +201,9 @@ class DocumentStore(private val context: Context) {
             PdfThumbnailLoader.deleteThumbnail(context, doc.uri)
         } catch (_: Exception) {}
         val db = dbHelper.writableDatabase
-        return db.delete(OtiumDbHelper.TABLE_DOCUMENTS, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(doc.uriString)) > 0
+        val deleted = db.delete(OtiumDbHelper.TABLE_DOCUMENTS, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(doc.uriString)) > 0
+        if (deleted) notifyChanged()
+        return deleted
     }
 
     fun renameDocument(doc: StoredDocument, newTitle: String): Boolean {
@@ -240,6 +260,7 @@ class DocumentStore(private val context: Context) {
         if (updatedRows > 0 && newUri != doc.uri) {
             PdfThumbnailLoader.migrateThumbnail(context, doc.uri, newUri)
         }
+        if (updatedRows > 0) notifyChanged()
         return updatedRows > 0
     }
 

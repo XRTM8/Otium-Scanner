@@ -14,13 +14,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
-enum class AppDestination(val labelAr: String, val icon: ImageVector) {
-    LIBRARY("المكتبة", Icons.Rounded.FolderOpen),
-    SCANNER("مسح ضوئي", Icons.Rounded.CameraAlt)
+enum class AppDestination(val labelRes: Int, val icon: ImageVector) {
+    LIBRARY(R.string.nav_library, Icons.Rounded.FolderOpen),
+    SCANNER(R.string.nav_scanner, Icons.Rounded.CameraAlt)
 }
 
 @Composable
@@ -43,15 +45,16 @@ fun AppNavigationShell(
             ) {
                 AppDestination.entries.forEach { destination ->
                     val isSelected = currentDestination == destination
+                    val label = stringResource(destination.labelRes)
                     NavigationRailItem(
                         selected = isSelected,
                         onClick = { onSelectDestination(destination) },
                         icon = {
-                            Icon(destination.icon, contentDescription = destination.labelAr, modifier = Modifier.size(22.dp))
+                            Icon(destination.icon, contentDescription = label, modifier = Modifier.size(22.dp))
                         },
                         label = {
                             Text(
-                                destination.labelAr,
+                                label,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 11.sp
                             )
@@ -110,6 +113,7 @@ private fun FloatingNavBar(
         ) {
             AppDestination.entries.forEach { destination ->
                 val selected = currentDestination == destination
+                val label = stringResource(destination.labelRes)
                 Surface(
                     color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                     shape = RoundedCornerShape(24.dp),
@@ -125,13 +129,13 @@ private fun FloatingNavBar(
                     ) {
                         Icon(
                             imageVector = destination.icon,
-                            contentDescription = destination.labelAr,
+                            contentDescription = label,
                             tint = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = destination.labelAr,
+                            text = label,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                             color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant

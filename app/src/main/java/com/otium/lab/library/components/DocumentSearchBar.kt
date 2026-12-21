@@ -12,9 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
 @Composable
 fun DocumentSearchBar(
@@ -38,7 +40,7 @@ fun DocumentSearchBar(
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
-                contentDescription = "بحث",
+                contentDescription = stringResource(R.string.search_label),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(19.dp)
             )
@@ -49,7 +51,7 @@ fun DocumentSearchBar(
             ) {
                 if (query.isEmpty()) {
                     Text(
-                        text = "بحث في المستندات...",
+                        text = stringResource(R.string.search_hint),
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -73,7 +75,7 @@ fun DocumentSearchBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "مسح",
+                        contentDescription = stringResource(R.string.clear_label),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(17.dp)
                     )

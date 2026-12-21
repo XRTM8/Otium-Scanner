@@ -8,8 +8,8 @@ plugins {
 }
 
 val versionMajor = 2
-val versionMinor = 4
-val versionPatch = 1
+val versionMinor = 5
+val versionPatch = 0
 val baseVersionCode = (versionMajor * 1_000_000) + (versionMinor * 10_000) + (versionPatch * 100)
 val appVersionName = "$versionMajor.$versionMinor.$versionPatch"
 

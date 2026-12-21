@@ -3,8 +3,10 @@ package com.otium.lab.ui
 import android.app.Activity
 import android.content.res.Configuration
 import android.net.Uri
+import android.view.View
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -19,11 +21,13 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import com.otium.lab.R
 import com.otium.lab.core.extensions.findActivity
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.library.LibraryScreen
@@ -32,6 +36,7 @@ import com.otium.lab.scanner.CropAndFilterScreen
 import com.otium.lab.scanner.ScanReviewScreen
 import com.otium.lab.scanner.ScanSessionState
 import com.otium.lab.scanner.ScannerPdfPreviewScreen
+import com.otium.lab.scanner.components.DraftRecoveryDialog
 import com.otium.lab.ui.components.AppDestination
 import com.otium.lab.ui.components.AppNavigationShell
 import com.otium.lab.ui.components.SettingsSheet
@@ -49,22 +54,35 @@ fun OtiumApp(
     initialPdfUri: Uri? = null,
     initialPdfTitle: String? = null,
     incomingImageUris: List<Uri> = emptyList(),
-    onConsumedIncomingImages: () -> Unit = {}
+    onConsumedIncomingImages: () -> Unit = {},
+    launchQuickScan: Boolean = false,
+    onConsumedQuickScan: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val documentStore = remember { DocumentStore(context) }
     val themePreferences = remember { ThemePreferences(context) }
-    val scanSession = remember { ScanSessionState(context, scope, documentStore) }
+    val scanSession = remember {
+        ScanSessionState(
+            context = context,
+            scope = scope,
+            documentStore = documentStore,
+            onMessage = { message, isLong ->
+                val duration = if (isLong) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+                Toast.makeText(context, message, duration).show()
+            }
+        )
+    }
     val updateManager = remember { UpdateManager(context) }
 
     var currentDestination by remember { mutableStateOf(AppDestination.LIBRARY) }
     var activePdfUri by remember { mutableStateOf(initialPdfUri) }
     var activePdfTitle by remember { mutableStateOf(initialPdfTitle ?: "") }
     var showSettings by remember { mutableStateOf(false) }
-    var libraryRefreshTick by remember { mutableIntStateOf(0) }
+    val libraryChangeVersion by documentStore.changes.collectAsState()
     var updateState by remember { mutableStateOf<UpdateState>(UpdateState.Idle) }
     var lastBackPressedTime by remember { mutableLongStateOf(0L) }
+    val exitPromptText = stringResource(R.string.exit_prompt)
 
     LaunchedEffect(Unit) {
         updateManager.checkForUpdates().collect { updateState = it }
@@ -92,6 +110,15 @@ fun OtiumApp(
         }
     }
 
+    LaunchedEffect(launchQuickScan) {
+        if (launchQuickScan) {
+            activePdfUri = null
+            scanSession.clearSession()
+            currentDestination = AppDestination.SCANNER
+            onConsumedQuickScan()
+        }
+    }
+
     BackHandler(enabled = activePdfUri != null) { activePdfUri = null }
     BackHandler(enabled = activePdfUri == null && scanSession.capturedImageBytes != null) {
         if (!scanSession.isStagingPage) scanSession.cancelCropOrEdit()
@@ -114,7 +141,7 @@ fun OtiumApp(
         if (now - lastBackPressedTime < 2000L) (context as? Activity)?.finish()
         else {
             lastBackPressedTime = now
-            Toast.makeText(context, "اضغط مرة أخرى للخروج من التطبيق", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, exitPromptText, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -129,7 +156,13 @@ fun OtiumApp(
         }
     }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+    val layoutDirection = if (LocalConfiguration.current.layoutDirection == View.LAYOUT_DIRECTION_RTL) {
+        LayoutDirection.Rtl
+    } else {
+        LayoutDirection.Ltr
+    }
+
+    CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
         MaterialTheme(
             colorScheme = themePreferences.getColorScheme(),
             typography = OtiumTypography,
@@ -210,7 +243,7 @@ fun OtiumApp(
                         ) {
                             LibraryScreen(
                                 documentStore = documentStore,
-                                refreshKey = libraryRefreshTick,
+                                refreshKey = libraryChangeVersion,
                                 hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
                                 onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
                                 onStartScan = {
@@ -235,8 +268,23 @@ fun OtiumApp(
                             scope.launch { updateManager.downloadUpdate(info).collect { updateState = it } }
                         },
                         onInstallUpdate = { file -> updateManager.installApk(file) },
-                        onLibraryChanged = { libraryRefreshTick++ },
+                        onLibraryChanged = { documentStore.notifyChanged() },
                         onDismiss = { showSettings = false }
+                    )
+                }
+
+                if (scanSession.hasRecoverableDraft && activePdfUri == null &&
+                    scanSession.capturedImageBytes == null && !scanSession.isReviewingBatch &&
+                    currentDestination == AppDestination.LIBRARY
+                ) {
+                    DraftRecoveryDialog(
+                        pageCount = scanSession.recoverableDraftCount,
+                        onRestore = {
+                            scanSession.restoreDraft {
+                                currentDestination = AppDestination.SCANNER
+                            }
+                        },
+                        onDiscard = { scanSession.discardDraft() }
                     )
                 }
 
@@ -255,7 +303,7 @@ fun OtiumApp(
                         Surface(
                             shape = RoundedCornerShape(18.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
@@ -264,7 +312,10 @@ fun OtiumApp(
                                 CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.height(14.dp))
                                 Text(
-                                    if (scanSession.isExportingPdf) "جارٍ إنشاء ملف PDF..." else "جارٍ معالجة الصفحة...",
+                                    stringResource(
+                                        if (scanSession.isExportingPdf) R.string.creating_pdf
+                                        else R.string.processing_page
+                                    ),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 14.sp
                                 )

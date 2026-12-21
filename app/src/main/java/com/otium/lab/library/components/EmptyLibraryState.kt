@@ -10,9 +10,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
 @Composable
 fun EmptyLibraryState(
@@ -35,14 +37,14 @@ fun EmptyLibraryState(
             )
             Spacer(modifier = Modifier.height(14.dp))
             Text(
-                text = "لا توجد مستندات بعد",
+                text = stringResource(R.string.empty_library_title),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "ابدأ بمسح ورقة بالكاميرا أو استورد ملف PDF",
+                text = stringResource(R.string.empty_library_subtitle),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -54,7 +56,7 @@ fun EmptyLibraryState(
             ) {
                 Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(17.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("مسح مستند الآن", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.empty_library_cta), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

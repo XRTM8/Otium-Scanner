@@ -11,18 +11,20 @@ import android.graphics.pdf.PdfDocument
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import com.otium.lab.scanner.util.CompactPdfWriter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class PdfExportQuality(val labelAr: String, val maxDim: Int) {
-    HIGH("عالية", 2200),
-    BALANCED("متوازنة", 1650),
-    COMPACT("مضغوطة", 1150)
+enum class PdfExportQuality(val labelAr: String, val maxDim: Int, val jpegQuality: Int) {
+    HIGH("عالية", 2200, 90),
+    BALANCED("متوازنة", 1650, 80),
+    COMPACT("مضغوطة", 1150, 68)
 }
 
 enum class PdfPageSize(val labelAr: String) {
@@ -46,80 +48,126 @@ object PdfExporter {
             throw IllegalArgumentException("قائمة الصفحات فارغة، لا يمكن إنشاء ملف PDF")
         }
 
-        val pdfDocument = PdfDocument()
-        val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        val pdfPages = mutableListOf<CompactPdfWriter.JpegPage>()
         var writtenPages = 0
 
-        try {
-            for (file in pageFiles) {
-                val decoded = decodeForPdf(file.absolutePath, maxDim = quality.maxDim)
-                    ?: throw IllegalStateException("تعذر قراءة الصفحة ${writtenPages + 1}")
-                writtenPages++
-                try {
-                    if (pageSize == PdfPageSize.FIT_IMAGE) {
-                        val aspect = decoded.height.toFloat() / decoded.width.toFloat().coerceAtLeast(1f)
-                        val pgW = A4_WIDTH
-                        val pgH = (pgW * aspect).toInt().coerceIn(200, 1400)
-                        val pageInfo = PdfDocument.PageInfo.Builder(pgW, pgH, writtenPages).create()
-                        val page = pdfDocument.startPage(pageInfo)
-                        page.canvas.drawBitmap(decoded, null, Rect(0, 0, pgW, pgH), paint)
-                        pdfDocument.finishPage(page)
-                    } else {
-                        val pageInfo = PdfDocument.PageInfo.Builder(A4_WIDTH, A4_HEIGHT, writtenPages).create()
-                        val page = pdfDocument.startPage(pageInfo)
-                        val canvas: Canvas = page.canvas
+        for (file in pageFiles) {
+            val encoded = encodeFileAsCompactJpeg(file, quality)
+                ?: throw IllegalStateException("تعذر قراءة الصفحة ${writtenPages + 1}")
+            writtenPages++
 
-                        val margin = 16
-                        val availW = A4_WIDTH - (margin * 2)
-                        val availH = A4_HEIGHT - (margin * 2)
+            val info = encoded.second
+            val pageW: Float
+            val pageH: Float
+            val drawX: Float
+            val drawY: Float
+            val drawW: Float
+            val drawH: Float
 
-                        val aspect = decoded.height.toFloat() / decoded.width.toFloat()
-                        var drawW = availW
-                        var drawH = (drawW * aspect).toInt()
-
-                        if (drawH > availH) {
-                            drawH = availH
-                            drawW = (drawH / aspect).toInt()
-                        }
-
-                        val left = margin + (availW - drawW) / 2
-                        val top = margin + (availH - drawH) / 2
-                        val dstRect = Rect(left, top, left + drawW, top + drawH)
-
-                        canvas.drawBitmap(decoded, null, dstRect, paint)
-                        pdfDocument.finishPage(page)
-                    }
-                } finally {
-                    decoded.recycle() // Free memory immediately
+            if (pageSize == PdfPageSize.FIT_IMAGE) {
+                val aspect = info.height.toFloat() / info.width.toFloat().coerceAtLeast(1f)
+                pageW = A4_WIDTH.toFloat()
+                pageH = (pageW * aspect).coerceIn(200f, 1400f)
+                drawX = 0f
+                drawY = 0f
+                drawW = pageW
+                drawH = pageH
+            } else {
+                pageW = A4_WIDTH.toFloat()
+                pageH = A4_HEIGHT.toFloat()
+                val margin = 16f
+                val availW = pageW - (margin * 2f)
+                val availH = pageH - (margin * 2f)
+                val aspect = info.height.toFloat() / info.width.toFloat().coerceAtLeast(1f)
+                var w = availW
+                var h = w * aspect
+                if (h > availH) {
+                    h = availH
+                    w = h / aspect
                 }
+                drawW = w
+                drawH = h
+                drawX = margin + (availW - drawW) / 2f
+                drawY = margin + (availH - drawH) / 2f
             }
 
-            if (writtenPages == 0) {
-                throw IllegalStateException("تعذر قراءة صور الصفحات لإنشاء مستند الـ PDF")
-            }
+            pdfPages.add(
+                CompactPdfWriter.JpegPage(
+                    jpegBytes = encoded.first,
+                    pixelWidth = info.width,
+                    pixelHeight = info.height,
+                    pageWidthPt = pageW,
+                    pageHeightPt = pageH,
+                    drawXPt = drawX,
+                    drawYPt = drawY,
+                    drawWidthPt = drawW,
+                    drawHeightPt = drawH,
+                    isGrayscale = info.components == 1
+                )
+            )
+        }
 
-            val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val title = customTitle?.ifBlank { null } ?: "مستند_ممسوح_$timeStamp"
-            val safeName = "${title.replace(Regex("[^a-zA-Z0-9_\\-\\u0600-\\u06FF]"), "_")}.pdf"
+        if (writtenPages == 0) {
+            throw IllegalStateException("تعذر قراءة صور الصفحات لإنشاء مستند الـ PDF")
+        }
 
-            val docsDir = File(context.filesDir, "scans").apply { if (!exists()) mkdirs() }
-            var outputFile = File(docsDir, safeName)
-            var suffix = 2
-            while (outputFile.exists()) {
-                outputFile = File(docsDir, "${safeName.removeSuffix(".pdf")}_$suffix.pdf")
-                suffix++
-            }
-            val stagingFile = File(docsDir, ".${outputFile.name}.partial")
-            try {
-                FileOutputStream(stagingFile).use { out -> pdfDocument.writeTo(out) }
-                if (!stagingFile.renameTo(outputFile)) throw IllegalStateException("تعذر إتمام حفظ PDF")
-            } finally {
-                if (stagingFile.exists()) stagingFile.delete()
-            }
+        val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        val title = customTitle?.ifBlank { null } ?: "مستند_ممسوح_$timeStamp"
+        val safeName = "${title.replace(Regex("[^a-zA-Z0-9_\\-\\u0600-\\u06FF]"), "_")}.pdf"
 
-            outputFile
+        val docsDir = File(context.filesDir, "scans").apply { if (!exists()) mkdirs() }
+        var outputFile = File(docsDir, safeName)
+        var suffix = 2
+        while (outputFile.exists()) {
+            outputFile = File(docsDir, "${safeName.removeSuffix(".pdf")}_$suffix.pdf")
+            suffix++
+        }
+        val stagingFile = File(docsDir, ".${outputFile.name}.partial")
+        try {
+            CompactPdfWriter.writePdf(stagingFile, pdfPages, title = title)
+            if (!stagingFile.renameTo(outputFile)) throw IllegalStateException("تعذر إتمام حفظ PDF")
         } finally {
-            pdfDocument.close()
+            if (stagingFile.exists()) stagingFile.delete()
+        }
+
+        outputFile
+    }
+
+    private fun hasValidImageMagic(bytes: ByteArray): Boolean {
+        if (bytes.size < 12) return false
+        val isJpeg = bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte()
+        val isPng = bytes[0] == 0x89.toByte() && bytes[1] == 0x50.toByte() &&
+            bytes[2] == 0x4E.toByte() && bytes[3] == 0x47.toByte()
+        val isWebp = bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte() &&
+            bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
+            bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
+        return isJpeg || isPng || isWebp
+    }
+
+    private fun encodeFileAsCompactJpeg(
+        file: File,
+        quality: PdfExportQuality
+    ): Pair<ByteArray, CompactPdfWriter.JpegInfo>? {
+        val rawBytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        if (!hasValidImageMagic(rawBytes)) return null
+
+        // Fast zero-decode path: embed original JPEG stream directly if already compact enough
+        val rawInfo = CompactPdfWriter.parseJpegInfo(rawBytes)
+        if (rawInfo != null && maxOf(rawInfo.width, rawInfo.height) <= quality.maxDim && quality == PdfExportQuality.HIGH) {
+            return rawBytes to rawInfo
+        }
+
+        val decoded = decodeForPdf(file.absolutePath, maxDim = quality.maxDim) ?: return null
+        return try {
+            val out = ByteArrayOutputStream()
+            val ok = decoded.compress(Bitmap.CompressFormat.JPEG, quality.jpegQuality, out)
+            if (!ok) return null
+            val jpegBytes = out.toByteArray()
+            val info = CompactPdfWriter.parseJpegInfo(jpegBytes) ?: return null
+            jpegBytes to info
+        } finally {
+            decoded.recycle()
         }
     }
 

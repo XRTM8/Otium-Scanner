@@ -5,7 +5,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.otium.lab.R
 import com.otium.lab.ui.components.ZoetPill
 
 @Composable
@@ -15,7 +17,11 @@ fun DocumentFilterChips(
     onSelectFilter: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tabs = listOf("الكل ($totalCount)", "ممسوحة", "PDF")
+    val tabs = listOf(
+        stringResource(R.string.filter_all_count, totalCount),
+        stringResource(R.string.filter_scanned),
+        stringResource(R.string.filter_pdf)
+    )
     LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp)

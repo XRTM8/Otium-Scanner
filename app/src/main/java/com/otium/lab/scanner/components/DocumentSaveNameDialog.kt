@@ -7,9 +7,11 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 import com.otium.lab.scanner.PdfExportQuality
 import com.otium.lab.scanner.PdfPageSize
 import com.otium.lab.ui.components.ZoetPill
@@ -36,7 +38,7 @@ fun DocumentSaveNameDialog(
         },
         title = {
             Text(
-                text = "حفظ المستند بصيغة PDF",
+                text = stringResource(R.string.save_pdf_title),
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -45,7 +47,7 @@ fun DocumentSaveNameDialog(
         text = {
             Column {
                 Text(
-                    text = "حدد اسم المستند لحفظه في مكتبتك:",
+                    text = stringResource(R.string.save_pdf_prompt),
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -63,7 +65,7 @@ fun DocumentSaveNameDialog(
                 )
                 if (onConfirmWithOptions != null) {
                     Spacer(modifier = Modifier.height(14.dp))
-                    Text("جودة التصدير:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.save_pdf_quality), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfExportQuality.entries.forEach { q ->
@@ -75,7 +77,7 @@ fun DocumentSaveNameDialog(
                         }
                     }
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text("مقاس الصفحة:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.save_pdf_page_size), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfPageSize.entries.forEach { s ->
@@ -100,7 +102,7 @@ fun DocumentSaveNameDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("حفظ المستند", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.save_pdf_confirm), color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -108,7 +110,7 @@ fun DocumentSaveNameDialog(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("إلغاء", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         shape = RoundedCornerShape(20.dp),

@@ -1,61 +1,44 @@
-# Otium Mobile — Modular Architecture & Engineering Standard
+# Otium Scanner — Modular Architecture & Engineering Standard
 
-> **Strict Rule:** Every feature in this repository MUST be built from decoupled, single-responsibility, modular components. Monolithic screen files and mixed concerns are strictly forbidden.
-
----
-
-## 1. Directory & Package Conventions
-
-Every feature must follow this strict modular structure:
-
-```
-com.otium.lab.<feature>/
-├── <Feature>Screen.kt          # Lean orchestrator ONLY (< 200 lines). Coordinates subcomponents.
-├── model/                      # Data classes, enums, matrices, state models.
-│   ├── <ModelA>.kt
-│   └── <ModelB>.kt
-├── components/                 # Discrete, reusable UI widgets (< 150 lines per file).
-│   ├── <Feature>Header.kt
-│   ├── <Feature>ItemCard.kt
-│   └── <Feature>ActionDialog.kt
-└── store/ OR repository/       # Data persistence, state management, API/disk IO.
-    └── <Feature>Store.kt
-```
+> **Rule:** Every feature must stay decoupled into single-responsibility modules: UI orchestrators, reusable components, pure domain/processing helpers, and durable storage.
 
 ---
 
-## 2. Strict Engineering Constraints
+## 1. Current Modular Feature Registry (v2.5 / v3.0 Phase 1)
 
-1. **Max File Size Limit:**
-   - Screen orchestrator files: **< 200 lines**.
-   - Sub-component files: **< 150 lines**.
-   - If a composable or class exceeds 180 lines, it **must** be broken down into sub-components.
-
-2. **No Inline Dialogs in Screens:**
-   - Every dialog, bottom sheet, or complex popup must be placed in a dedicated file under `components/` (e.g. `PdfJumpDialog.kt`, `DocumentDeleteDialog.kt`).
-
-3. **Separation of Concerns:**
-   - **UI Layer (`components/`):** Purely declarative `@Composable` functions accepting state and emitting callbacks. No direct disk I/O or database queries.
-   - **Data/Domain Layer (`store/`):** Pure Kotlin classes managing IO, caches, and business models with coroutine dispatchers.
-   - **Orchestrator Layer (`Screen.kt`):** Connects state from stores to UI components.
-
-4. **Zero Layout Shifts (Zero-CLS):**
-   - Immersive reading views must decouple full-screen background canvases from overlay bars using floating overlays, never modifying base Scaffold content measurements on focus.
-
-5. **Back Navigation Integrity:**
-   - Every sub-screen, dialog, reader, or scanner must register an explicit `BackHandler` returning to the logical parent. No unhandled back presses that accidentally exit the app.
-
----
-
-## 3. Modular Feature Registry
-
-| Feature Module | Core Orchestrator | Sub-Components Package | Model / Logic Package |
+| Feature Module | Core Orchestrator | Sub-Components | Storage / Processing / Models |
 | :--- | :--- | :--- | :--- |
-| **PDF Reader** | `PdfViewerScreen.kt` | `pdf.components.*` (`PdfTopOverlay`, `PdfBottomScrubber`, `PdfPageItem`, `PdfJumpDialog`, `PdfContentCanvas`, `PdfTextSelectionOverlay`, `PdfSelectionActionBar`, `PdfResumePill`) | `pdf.model.*` (`PageColorMode`, `ReadingLayout`, `PdfHighlight`, `PdfTextSpan`), `pdf.store.AnnotationStore`, `pdf.text.PdfTextExtractor` |
-| **Document Library** | `LibraryScreen.kt` | `library.components.*` (`ContinueReadingHero`, `DocumentCard`, `DocumentFilterChips`, `EmptyLibraryState`, `LibraryHeader`) | `library.DocumentStore.kt`, `library.StoredDocument.kt` |
-| **Camera Scanner** | `GmsScannerScreen.kt`, `CameraScannerScreen.kt`, `ScanReviewScreen.kt` | `scanner.components.*` (`ScannerViewfinder`, `ScannerTopBar`, `ScannerBottomBar`, `DocumentCropOverlay`) | `scanner.util.DocumentEdgeDetector`, `DocumentRegionDetector`, `ScannerLiveAnalyzer`, `scanner.ScanSessionState`, `scanner.PdfExporter`, `otium-bridge` |
-| **Settings & Specs** | `SettingsScreen.kt` | `ui.settings.components.*` (`ThemeSelectionCard`, `ReadingPreferencesCard`, `StorageCacheCard`, `AboutOtiumCard`) | `ui.theme.ThemePreferences.kt` |
-| **Core Utilities** | `OtiumApp.kt` | `ui.components.*` | `core.extensions.*` (`ContextExtensions.kt`) |
+| **App Shell & Navigation** | `ui/OtiumApp.kt` | `ui/components/` (`AppNavigationShell`, `SettingsSheet`, `ZoetPill`) | `ui/theme/` (`ThemeManager`, `OtiumTypography`), `update/UpdateManager.kt` |
+| **Document Library** | `library/LibraryScreen.kt` | `library/components/` (`DocumentCard`, `DocumentSearchBar`, `DocumentFilterChips`, `DocumentFolderDialog`, `DocumentRenameDialog`, `DocumentDeleteDialog`, `EmptyLibraryState`, `LibraryHeader`) | `library/DocumentStore.kt` (exposes reactive `changes: StateFlow<Int>`), `library/StoredDocument.kt`, `library/util/` (`DocumentExporter`, `DocumentNameResolver`, `LibraryBackupManager`, `PdfThumbnailLoader`), `core/database/OtiumDbHelper.kt` |
+| **Camera Scanner & Crop** | `scanner/CameraScannerScreen.kt`, `scanner/CropAndFilterScreen.kt`, `scanner/ScanReviewScreen.kt` | `scanner/components/` (`ScannerViewfinder`, `ScannerTopBar`, `ScannerBottomBar`, `ScannerPermissionGate`, `DocumentCropOverlay`, `CropBottomActionBar`, `CropFilterBottomBar`, `CropFilterTopBar`, `DocumentSaveNameDialog`, `SignaturePadDialog`, `DraftRecoveryDialog`) | `scanner/ScanSessionState.kt`, `scanner/store/ScanDraftStorage.kt` (durable `filesDir/scan_draft` + `draft.json`), `scanner/util/ScanPageProcessor.kt`, `DocumentEdgeDetector.kt`, `DocumentRegionDetector.kt`, `ScanFilterEngine.kt`, `ImageProcessingUtils.kt`, `ScannerLiveAnalyzer.kt`, `ScannerCaptureHelper.kt`, `ScannerFocusHelper.kt`, `scanner/model/` (`CropFilterState`, `NormalizedQuad`, `ScanFilter`) |
+| **PDF Export & Preview** | `scanner/ScannerPdfPreviewScreen.kt` | `scanner/components/PdfPageManagerSheet.kt` | `scanner/PdfExporter.kt`, `scanner/pdf/SafePdfHandle.kt`, `scanner/util/CompactPdfWriter.kt` (zero-dependency `/DCTDecode` PDF 1.4 writer) |
 
 ---
-*Enforced across all future commits, pull requests, and automated agents.*
+
+## 2. Core Engineering Standards
+
+1. **Durable Draft Persistence:**
+   - In-progress scan pages live under `filesDir/scan_draft` via `ScanDraftStorage` with an atomic `draft.json` manifest.
+   - Cache cleanup (`cacheDir`) never deletes active user drafts.
+2. **Decoupled Processing:**
+   - Image filtering, perspective warping, ID-card stitching, and signature stamping live in pure Kotlin helpers (`ScanPageProcessor`, `ScanFilterEngine`, `DocumentEdgeDetector`, `DocumentRegionDetector`), never inside Compose screens or state holders.
+3. **Reactive Data Changes:**
+   - `DocumentStore` exposes `changes: StateFlow<Int>` incremented on every mutation instead of requiring manual refresh counters in parent composables.
+4. **Localization & Directionality:**
+   - User-facing shell strings live in `res/values/strings.xml` and `res/values-en/strings.xml`.
+   - `LayoutDirection` follows the active locale configuration rather than hardcoding RTL.
+5. **Back Navigation Integrity:**
+   - Every sub-screen, preview, crop editor, and batch review registers an explicit `BackHandler` returning to its logical parent.
+6. **File Size Targets:**
+   - Screen orchestrators: target **< 200–250 lines**.
+   - Reusable components: target **< 150 lines**.
+   - Dialogs and sheets live in dedicated files under `components/`.
+
+---
+
+## 3. Overhaul Roadmap
+
+- **Phase 1 (Implemented):** Durable `ScanDraftStorage` + draft recovery dialog, pure `ScanPageProcessor`, decoupled `ScanSessionState` (callback-based messaging), reactive `DocumentStore.changes`, localized `OtiumApp` shell with dynamic LTR/RTL, synced `ARCHITECTURE.md`.
+- **Phase 2 (Implemented — OSS Benchmarks):** Pure-Kotlin zero-dependency `CompactPdfWriter` (`/DCTDecode` direct JPEG-stream embedding inspired by OpenScan, UTF-16BE Arabic metadata, smart quality profiles), `com.otium.scanner.action.SCAN_TO_PDF` external intent (FairScan pattern), and Android launcher Quick Scan shortcut (`res/xml/shortcuts.xml`).
+- **Phase 3 (Implemented — Modularity, i18n & CI):** Extracted `SafePdfHandle` and `PdfPageManagerSheet` from `ScannerPdfPreviewScreen`, localized preview/page-manager and all `ScanSessionState` messages in Arabic & English, added `.github/workflows/ci.yml` for automated push/PR unit tests & debug APK verification, and expanded `ScanDraftStorageTest` orphan-cleanup coverage.
+- **Phase 4 (Next):** Lossless PDF merge/reorder engine (`pdfbox-android` or `qpdf`/NDK) + password protection, native/accelerated CV pipeline with golden test dataset, offline Arabic/English OCR for searchable PDFs (OSS-DocumentScanner pattern), book split & dewarping, biometric encrypted vault, and final string extraction across `CameraScannerScreen` / `LibraryScreen` / `SettingsSheet`.

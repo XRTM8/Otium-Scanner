@@ -10,9 +10,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
 @Composable
 fun LibraryHeader(
@@ -37,7 +39,11 @@ fun LibraryHeader(
                 color = MaterialTheme.colorScheme.onBackground
             )
             Text(
-                text = if (documentCount == 0) "لا توجد مستندات بعد" else "$documentCount مستند محلي",
+                text = if (documentCount == 0) {
+                    stringResource(R.string.empty_library_title)
+                } else {
+                    stringResource(R.string.library_local_count, documentCount)
+                },
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -59,13 +65,13 @@ fun LibraryHeader(
                 ) {
                     Icon(
                         Icons.Rounded.FileOpen,
-                        contentDescription = "فتح PDF",
+                        contentDescription = stringResource(R.string.open_pdf_short),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = "فتح PDF",
+                        text = stringResource(R.string.open_pdf_short),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -83,7 +89,7 @@ fun LibraryHeader(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
-                        contentDescription = "الإعدادات",
+                        contentDescription = stringResource(R.string.settings),
                         tint = MaterialTheme.colorScheme.onBackground
                     )
                 }

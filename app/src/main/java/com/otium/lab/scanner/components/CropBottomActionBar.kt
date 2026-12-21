@@ -11,9 +11,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 
 @Composable
 fun CropBottomActionBar(
@@ -45,7 +47,7 @@ fun CropBottomActionBar(
             ) {
                 Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("تلقائي", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(stringResource(R.string.crop_auto), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
 
             OutlinedButton(
@@ -57,7 +59,7 @@ fun CropBottomActionBar(
             ) {
                 Icon(Icons.Rounded.SelectAll, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("الكل", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(stringResource(R.string.crop_all), maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
 
             Button(
@@ -76,7 +78,7 @@ fun CropBottomActionBar(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "قص الصفحة",
+                    text = stringResource(R.string.crop_confirm),
                     maxLines = 1,
                     softWrap = false,
                     color = MaterialTheme.colorScheme.onPrimary,
