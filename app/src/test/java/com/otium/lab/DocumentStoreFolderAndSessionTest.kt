@@ -50,6 +50,34 @@ class DocumentStoreFolderAndSessionTest {
     }
 
     @Test
+    fun pinSortsFirstAndBatchFolderUpdatesMultipleDocs() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val store = DocumentStore(context)
+        val scansDir = File(context.filesDir, "scans").apply { mkdirs() }
+        val older = File(scansDir, "pin_test_old.pdf").apply { writeText("%PDF-1.4\n") }
+        val newer = File(scansDir, "pin_test_new.pdf").apply { writeText("%PDF-1.4\n") }
+        val oldUri = Uri.fromFile(older)
+        val newUri = Uri.fromFile(newer)
+
+        store.addOrUpdateDocument(oldUri, "OldDoc", isScanned = true, total = 1)
+        Thread.sleep(15)
+        store.addOrUpdateDocument(newUri, "NewDoc", isScanned = true, total = 1)
+
+        assertTrue(store.togglePinned(oldUri))
+        val docs = store.getDocuments().filter { it.uri == oldUri || it.uri == newUri }
+        assertEquals(oldUri, docs.first().uri)
+        assertTrue(docs.first().isPinned)
+
+        store.updateFolderBatch(listOf(oldUri, newUri), "مهم")
+        val moved = store.getDocuments().filter { it.uri == oldUri || it.uri == newUri }
+        assertTrue(moved.all { it.folder == "مهم" })
+
+        assertFalse(store.togglePinned(oldUri))
+        older.delete()
+        newer.delete()
+    }
+
+    @Test
     fun quickStageRemoveAndClearSessionLeaveZeroRawLeaks() = runBlocking {
         val context: Context = ApplicationProvider.getApplicationContext()
         val store = DocumentStore(context)

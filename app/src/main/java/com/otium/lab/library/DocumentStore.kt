@@ -59,6 +59,7 @@ class DocumentStore(private val context: Context) {
 
     private fun Cursor.toStoredDocument(): StoredDocument {
         val folderIdx = getColumnIndex(OtiumDbHelper.COL_DOC_FOLDER)
+        val pinnedIdx = getColumnIndex(OtiumDbHelper.COL_DOC_IS_PINNED)
         return StoredDocument(
             uriString = getString(getColumnIndexOrThrow(OtiumDbHelper.COL_DOC_URI)),
             title = getString(getColumnIndexOrThrow(OtiumDbHelper.COL_DOC_TITLE)),
@@ -67,7 +68,8 @@ class DocumentStore(private val context: Context) {
             lastPage = getInt(getColumnIndexOrThrow(OtiumDbHelper.COL_DOC_LAST_PAGE)),
             totalPages = getInt(getColumnIndexOrThrow(OtiumDbHelper.COL_DOC_TOTAL_PAGES)),
             scrollOffset = getInt(getColumnIndexOrThrow(OtiumDbHelper.COL_DOC_SCROLL_OFFSET)),
-            folder = if (folderIdx >= 0) getString(folderIdx) ?: "" else ""
+            folder = if (folderIdx >= 0) getString(folderIdx) ?: "" else "",
+            isPinned = if (pinnedIdx >= 0) getInt(pinnedIdx) == 1 else false
         )
     }
 
@@ -99,7 +101,8 @@ class DocumentStore(private val context: Context) {
                         lastPage = saved?.lastPage ?: 1,
                         totalPages = saved?.totalPages ?: 0,
                         scrollOffset = saved?.scrollOffset ?: 0,
-                        folder = saved?.folder ?: ""
+                        folder = saved?.folder ?: "",
+                        isPinned = saved?.isPinned ?: false
                     )
                 )
             }
@@ -111,7 +114,7 @@ class DocumentStore(private val context: Context) {
                 list.add(doc)
             }
         }
-        return list.sortedByDescending { it.timestamp }
+        return list.sortedWith(compareByDescending<StoredDocument> { it.isPinned }.thenByDescending { it.timestamp })
     }
 
     fun addOrUpdateDocument(uri: Uri, title: String? = null, isScanned: Boolean = false, page: Int = 1, total: Int = 0, offset: Int = 0) {
@@ -131,8 +134,46 @@ class DocumentStore(private val context: Context) {
             put(OtiumDbHelper.COL_DOC_TOTAL_PAGES, resolvedTotal)
             put(OtiumDbHelper.COL_DOC_SCROLL_OFFSET, resolvedOffset)
             put(OtiumDbHelper.COL_DOC_FOLDER, existing?.folder ?: "")
+            put(OtiumDbHelper.COL_DOC_IS_PINNED, if (existing?.isPinned == true) 1 else 0)
         }
         db.insertWithOnConflict(OtiumDbHelper.TABLE_DOCUMENTS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        notifyChanged()
+    }
+
+    fun togglePinned(uri: Uri): Boolean {
+        val existing = getDocument(uri)
+        val nextPinned = !(existing?.isPinned ?: false)
+        val db = dbHelper.writableDatabase
+        val values = ContentValues().apply {
+            put(OtiumDbHelper.COL_DOC_IS_PINNED, if (nextPinned) 1 else 0)
+        }
+        val rows = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
+        if (rows == 0) {
+            addOrUpdateDocument(uri)
+            db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
+        }
+        notifyChanged()
+        return nextPinned
+    }
+
+    fun updateFolderBatch(uris: List<Uri>, folder: String) {
+        if (uris.isEmpty()) return
+        val clean = folder.trim()
+        val db = dbHelper.writableDatabase
+        db.beginTransaction()
+        try {
+            val values = ContentValues().apply { put(OtiumDbHelper.COL_DOC_FOLDER, clean) }
+            for (uri in uris) {
+                val rows = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
+                if (rows == 0) {
+                    addOrUpdateDocument(uri)
+                    db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
+                }
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         notifyChanged()
     }
 
@@ -248,6 +289,7 @@ class DocumentStore(private val context: Context) {
                     put(OtiumDbHelper.COL_DOC_TOTAL_PAGES, doc.totalPages)
                     put(OtiumDbHelper.COL_DOC_SCROLL_OFFSET, doc.scrollOffset)
                     put(OtiumDbHelper.COL_DOC_FOLDER, doc.folder)
+                    put(OtiumDbHelper.COL_DOC_IS_PINNED, if (doc.isPinned) 1 else 0)
                 }
                 if (db.insertWithOnConflict(OtiumDbHelper.TABLE_DOCUMENTS, null, insertValues, SQLiteDatabase.CONFLICT_REPLACE) != -1L) {
                     updatedRows = 1

@@ -36,9 +36,7 @@ import com.otium.lab.scanner.CropAndFilterScreen
 import com.otium.lab.scanner.ScanReviewScreen
 import com.otium.lab.scanner.ScanSessionState
 import com.otium.lab.scanner.ScannerPdfPreviewScreen
-import com.otium.lab.scanner.components.DraftRecoveryDialog
 import com.otium.lab.ui.components.AppDestination
-import com.otium.lab.ui.components.AppNavigationShell
 import com.otium.lab.ui.components.SettingsSheet
 import com.otium.lab.ui.theme.OtiumShapes
 import com.otium.lab.ui.theme.OtiumTypography
@@ -56,7 +54,9 @@ fun OtiumApp(
     incomingImageUris: List<Uri> = emptyList(),
     onConsumedIncomingImages: () -> Unit = {},
     launchQuickScan: Boolean = false,
-    onConsumedQuickScan: () -> Unit = {}
+    onConsumedQuickScan: () -> Unit = {},
+    volumeShutterTick: Int = 0,
+    onScannerActiveChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -108,6 +108,15 @@ fun OtiumApp(
             scanSession.importGalleryImages(incomingImageUris)
             onConsumedIncomingImages()
         }
+    }
+
+    val scannerVisible = activePdfUri == null &&
+        scanSession.capturedImageBytes == null &&
+        !scanSession.isReviewingBatch &&
+        currentDestination == AppDestination.SCANNER
+
+    LaunchedEffect(scannerVisible) {
+        onScannerActiveChanged(scannerVisible)
     }
 
     LaunchedEffect(launchQuickScan) {
@@ -208,6 +217,7 @@ fun OtiumApp(
                         onRotate = scanSession::rotatePage,
                         onDeskew = scanSession::deskewPage,
                         onStampSignature = scanSession::stampSignatureOnPage,
+                        onApplyEditBitmap = scanSession::updatePageWithBitmap,
                         onEditPage = scanSession::startReEditPage,
                         onDelete = scanSession::removePage,
                         onApplyFilterAll = scanSession::applyFilterToAllPages,
@@ -221,6 +231,8 @@ fun OtiumApp(
                     )
                     currentDestination == AppDestination.SCANNER -> CameraScannerScreen(
                         pageCount = scanSession.accumulatedPageFiles.size,
+                        lastPageFile = scanSession.accumulatedPageFiles.lastOrNull(),
+                        volumeShutterTick = volumeShutterTick,
                         onImageCaptured = { bytes -> scanSession.capturedImageBytes = bytes },
                         onQuickBatchCapture = { bytes -> scanSession.quickProcessAndStagePage(bytes) },
                         onMultipleGallerySelected = { uris -> scanSession.importGalleryImages(uris) },
@@ -232,27 +244,29 @@ fun OtiumApp(
                         }
                     )
                     else -> {
-                        val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                        AppNavigationShell(
-                            currentDestination = currentDestination,
-                            isLandscape = isLandscape,
-                            onSelectDestination = { destination ->
-                                if (destination == AppDestination.SCANNER) scanSession.clearSession()
-                                currentDestination = destination
-                            }
-                        ) {
-                            LibraryScreen(
-                                documentStore = documentStore,
-                                refreshKey = libraryChangeVersion,
-                                hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
-                                onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
-                                onStartScan = {
-                                    scanSession.clearSession()
+                        LibraryScreen(
+                            documentStore = documentStore,
+                            refreshKey = libraryChangeVersion,
+                            hasUpdateBadge = updateState is UpdateState.Available || updateState is UpdateState.ReadyToInstall,
+                            recoverableDraftCount = if (scanSession.hasRecoverableDraft) scanSession.recoverableDraftCount else 0,
+                            onRestoreDraft = {
+                                scanSession.restoreDraft {
                                     currentDestination = AppDestination.SCANNER
-                                },
-                                onOpenSettings = { showSettings = true }
-                            )
-                        }
+                                }
+                            },
+                            onDiscardDraft = { scanSession.discardDraft() },
+                            onOpenPdf = { uri, title -> activePdfUri = uri; activePdfTitle = title },
+                            onStartScan = {
+                                scanSession.clearSession()
+                                currentDestination = AppDestination.SCANNER
+                            },
+                            onImportImages = { uris ->
+                                scanSession.clearSession()
+                                currentDestination = AppDestination.SCANNER
+                                scanSession.importGalleryImages(uris)
+                            },
+                            onOpenSettings = { showSettings = true }
+                        )
                     }
                 }
 
@@ -270,21 +284,6 @@ fun OtiumApp(
                         onInstallUpdate = { file -> updateManager.installApk(file) },
                         onLibraryChanged = { documentStore.notifyChanged() },
                         onDismiss = { showSettings = false }
-                    )
-                }
-
-                if (scanSession.hasRecoverableDraft && activePdfUri == null &&
-                    scanSession.capturedImageBytes == null && !scanSession.isReviewingBatch &&
-                    currentDestination == AppDestination.LIBRARY
-                ) {
-                    DraftRecoveryDialog(
-                        pageCount = scanSession.recoverableDraftCount,
-                        onRestore = {
-                            scanSession.restoreDraft {
-                                currentDestination = AppDestination.SCANNER
-                            }
-                        },
-                        onDiscard = { scanSession.discardDraft() }
                     )
                 }
 

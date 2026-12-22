@@ -19,10 +19,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.otium.lab.R
 import com.otium.lab.library.StoredDocument
 import com.otium.lab.library.util.PdfThumbnailLoader
 import java.io.File
@@ -40,6 +42,7 @@ fun DocumentCard(
     onShare: () -> Unit,
     onRename: () -> Unit,
     onAssignFolder: () -> Unit = {},
+    onTogglePin: () -> Unit = {},
     onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -101,14 +104,25 @@ fun DocumentCard(
             Spacer(modifier = Modifier.width(12.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = doc.title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (doc.isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                    }
+                    Text(
+                        text = doc.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -146,9 +160,11 @@ fun DocumentCard(
             }
 
             DocumentActionMenu(
+                isPinned = doc.isPinned,
                 expanded = showMenu,
                 onOpen = { showMenu = true },
                 onDismiss = { showMenu = false },
+                onTogglePin = onTogglePin,
                 onShare = onShare,
                 onRename = onRename,
                 onAssignFolder = onAssignFolder,
@@ -169,6 +185,7 @@ fun DocumentGridCard(
     onShare: () -> Unit,
     onRename: () -> Unit,
     onAssignFolder: () -> Unit = {},
+    onTogglePin: () -> Unit = {},
     onExport: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -219,6 +236,22 @@ fun DocumentGridCard(
                         modifier = Modifier.size(30.dp)
                     )
                 }
+                if (doc.isPinned) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(4.dp).size(14.dp)
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -251,9 +284,11 @@ fun DocumentGridCard(
                     )
                 }
                 DocumentActionMenu(
+                    isPinned = doc.isPinned,
                     expanded = showMenu,
                     onOpen = { showMenu = true },
                     onDismiss = { showMenu = false },
+                    onTogglePin = onTogglePin,
                     onShare = onShare,
                     onRename = onRename,
                     onAssignFolder = onAssignFolder,
@@ -267,9 +302,11 @@ fun DocumentGridCard(
 
 @Composable
 private fun DocumentActionMenu(
+    isPinned: Boolean,
     expanded: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
+    onTogglePin: () -> Unit,
     onShare: () -> Unit,
     onRename: () -> Unit,
     onAssignFolder: () -> Unit,
@@ -280,12 +317,17 @@ private fun DocumentActionMenu(
         IconButton(onClick = onOpen, modifier = Modifier.size(32.dp)) {
             Icon(
                 Icons.Rounded.MoreVert,
-                contentDescription = "خيارات",
+                contentDescription = stringResource(R.string.more_options),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
         }
         DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+            DropdownMenuItem(
+                text = { Text(stringResource(if (isPinned) R.string.unpin_document else R.string.pin_document)) },
+                onClick = { onDismiss(); onTogglePin() },
+                leadingIcon = { Icon(if (isPinned) Icons.Rounded.StarOutline else Icons.Rounded.Star, contentDescription = null) }
+            )
             DropdownMenuItem(text = { Text("مشاركة") }, onClick = { onDismiss(); onShare() }, leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) })
             DropdownMenuItem(text = { Text("تعديل الاسم") }, onClick = { onDismiss(); onRename() }, leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) })
             DropdownMenuItem(text = { Text("تعيين مجلد") }, onClick = { onDismiss(); onAssignFolder() }, leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) })

@@ -35,12 +35,16 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.otium.lab.R
+import com.otium.lab.scanner.store.ScanPreferences
+import java.io.File
 import com.otium.lab.scanner.components.ScannerBottomBar
 import com.otium.lab.scanner.components.ScannerPermissionGate
 import com.otium.lab.scanner.components.ScannerTopBar
@@ -63,6 +67,8 @@ import kotlin.math.hypot
 @Composable
 fun CameraScannerScreen(
     pageCount: Int = 0,
+    lastPageFile: File? = null,
+    volumeShutterTick: Int = 0,
     onImageCaptured: (ByteArray) -> Unit,
     onQuickBatchCapture: (ByteArray) -> Unit = onImageCaptured,
     onMultipleGallerySelected: (List<Uri>) -> Unit = {},
@@ -110,7 +116,8 @@ fun CameraScannerScreen(
     var exposureIndex by remember { mutableIntStateOf(0) }
     var isCapturing by remember { mutableStateOf(false) }
     var showShutterFlash by remember { mutableStateOf(false) }
-    var autoCaptureEnabled by remember { mutableStateOf(true) }
+    val scanPreferences = remember { ScanPreferences(context) }
+    var autoCaptureEnabled by remember { mutableStateOf(scanPreferences.autoCaptureDefault) }
     var quickBatchEnabled by remember { mutableStateOf(false) }
     var idCardModeEnabled by remember { mutableStateOf(false) }
     var idCardFrontBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -155,6 +162,14 @@ fun CameraScannerScreen(
                     else -> onImageCaptured(bytes)
                 }
             }
+        }
+    }
+
+    var lastHandledVolumeTick by remember { mutableIntStateOf(volumeShutterTick) }
+    LaunchedEffect(volumeShutterTick) {
+        if (volumeShutterTick != lastHandledVolumeTick) {
+            lastHandledVolumeTick = volumeShutterTick
+            triggerCapture()
         }
     }
 
@@ -313,12 +328,12 @@ fun CameraScannerScreen(
         }
 
         val liveStatus = when {
-            isCapturing -> "جارٍ الالتقاط..."
-            idCardModeEnabled && idCardFrontBytes == null -> "صوّر الوجه الأمامي للبطاقة"
-            idCardModeEnabled && idCardFrontBytes != null -> "تم الوجه الأمامي · صوّر الوجه الخلفي"
-            isLowLight && !isFlashOn -> "إضاءة منخفضة · جرّب تشغيل الفلاش"
-            autoCaptureEnabled && !isFrameSharp && smoothedQuad != null -> "جارٍ التركيز..."
-            autoCaptureEnabled && stabilityProgress > 0.35f -> "ثبّت الجهاز... جارٍ الالتقاط التلقائي"
+            isCapturing -> stringResource(R.string.cam_capturing)
+            idCardModeEnabled && idCardFrontBytes == null -> stringResource(R.string.cam_id_front)
+            idCardModeEnabled && idCardFrontBytes != null -> stringResource(R.string.cam_id_back)
+            isLowLight && !isFlashOn -> stringResource(R.string.cam_low_light)
+            autoCaptureEnabled && !isFrameSharp && smoothedQuad != null -> stringResource(R.string.cam_focusing)
+            autoCaptureEnabled && stabilityProgress > 0.35f -> stringResource(R.string.cam_hold_steady)
             else -> null
         }
 
@@ -328,6 +343,7 @@ fun CameraScannerScreen(
                 isFlashOn = isFlashOn,
                 showGrid = showGrid,
                 showExposure = showExposure,
+                autoCaptureEnabled = autoCaptureEnabled,
                 primaryColor = primaryColor,
                 statusText = liveStatus,
                 onClose = onClose,
@@ -337,7 +353,11 @@ fun CameraScannerScreen(
                     }
                 },
                 onToggleGrid = { showGrid = !showGrid },
-                onToggleExposure = { showExposure = !showExposure }
+                onToggleExposure = { showExposure = !showExposure },
+                onToggleAutoCapture = {
+                    autoCaptureEnabled = !autoCaptureEnabled
+                    if (!autoCaptureEnabled) stabilityProgress = 0f
+                }
             )
             val expState = camera?.cameraInfo?.exposureState
             if (showExposure && expState != null && expState.isExposureCompensationSupported) {
@@ -365,60 +385,39 @@ fun CameraScannerScreen(
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp)
+            // ONE clean unified mode switcher (Document | Batch | ID Card)
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.60f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                modifier = Modifier.padding(bottom = 14.dp)
             ) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        CaptureModeChip(
-                            label = "تلقائي",
-                            selected = autoCaptureEnabled,
-                            primaryColor = primaryColor,
-                            onClick = { autoCaptureEnabled = true }
-                        )
-                        CaptureModeChip(
-                            label = "يدوياً",
-                            selected = !autoCaptureEnabled,
-                            primaryColor = primaryColor,
-                            onClick = { autoCaptureEnabled = false; stabilityProgress = 0f }
-                        )
-                    }
-                }
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Black.copy(alpha = 0.62f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
-                ) {
-                    Row(modifier = Modifier.padding(4.dp)) {
-                        CaptureModeChip(
-                            label = "صفحة",
-                            selected = !quickBatchEnabled && !idCardModeEnabled,
-                            primaryColor = primaryColor,
-                            onClick = { quickBatchEnabled = false; idCardModeEnabled = false; idCardFrontBytes = null }
-                        )
-                        CaptureModeChip(
-                            label = "مسح سريع",
-                            selected = quickBatchEnabled && !idCardModeEnabled,
-                            primaryColor = primaryColor,
-                            onClick = { quickBatchEnabled = true; idCardModeEnabled = false; idCardFrontBytes = null }
-                        )
-                        CaptureModeChip(
-                            label = "بطاقة",
-                            selected = idCardModeEnabled,
-                            primaryColor = primaryColor,
-                            onClick = { idCardModeEnabled = true; quickBatchEnabled = false; idCardFrontBytes = null }
-                        )
-                    }
+                Row(modifier = Modifier.padding(4.dp)) {
+                    CaptureModeChip(
+                        label = stringResource(R.string.cam_mode_doc),
+                        selected = !quickBatchEnabled && !idCardModeEnabled,
+                        primaryColor = primaryColor,
+                        onClick = { quickBatchEnabled = false; idCardModeEnabled = false; idCardFrontBytes = null }
+                    )
+                    CaptureModeChip(
+                        label = stringResource(R.string.cam_mode_batch),
+                        selected = quickBatchEnabled && !idCardModeEnabled,
+                        primaryColor = primaryColor,
+                        onClick = { quickBatchEnabled = true; idCardModeEnabled = false; idCardFrontBytes = null }
+                    )
+                    CaptureModeChip(
+                        label = stringResource(R.string.cam_mode_id),
+                        selected = idCardModeEnabled,
+                        primaryColor = primaryColor,
+                        onClick = { idCardModeEnabled = true; quickBatchEnabled = false; idCardFrontBytes = null }
+                    )
                 }
             }
 
             ScannerBottomBar(
                 pageCount = pageCount,
+                lastPageFile = lastPageFile,
+                stabilityProgress = if (autoCaptureEnabled) stabilityProgress else 0f,
                 isCapturing = isCapturing,
                 primaryColor = primaryColor,
                 onOpenGallery = { galleryLauncher.launch("image/*") },

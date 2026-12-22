@@ -7,6 +7,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -14,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.otium.lab.R
 import com.otium.lab.scanner.PdfExportQuality
 import com.otium.lab.scanner.PdfPageSize
+import com.otium.lab.scanner.store.ScanPreferences
 import com.otium.lab.ui.components.ZoetPill
 
 @Composable
@@ -23,9 +25,11 @@ fun DocumentSaveNameDialog(
     onConfirm: (String) -> Unit = {},
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scanPreferences = remember { ScanPreferences(context) }
     var title by remember { mutableStateOf(defaultTitle) }
-    var selectedQuality by remember { mutableStateOf(PdfExportQuality.BALANCED) }
-    var selectedPageSize by remember { mutableStateOf(PdfPageSize.A4) }
+    var selectedQuality by remember { mutableStateOf(scanPreferences.defaultQuality) }
+    var selectedPageSize by remember { mutableStateOf(scanPreferences.defaultPageSize) }
 
     AlertDialog(
         onDismissRequest = onDismiss,

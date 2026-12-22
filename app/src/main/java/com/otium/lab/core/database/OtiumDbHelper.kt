@@ -10,7 +10,7 @@ class OtiumDbHelper(private val context: Context) :
 
     companion object {
         const val DATABASE_NAME = "otium_core.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         const val TABLE_DOCUMENTS = "documents"
         const val COL_DOC_URI = "uri_string"
@@ -21,6 +21,7 @@ class OtiumDbHelper(private val context: Context) :
         const val COL_DOC_TOTAL_PAGES = "total_pages"
         const val COL_DOC_SCROLL_OFFSET = "scroll_offset"
         const val COL_DOC_FOLDER = "folder"
+        const val COL_DOC_IS_PINNED = "is_pinned"
 
         @Volatile
         private var instance: OtiumDbHelper? = null
@@ -53,7 +54,8 @@ class OtiumDbHelper(private val context: Context) :
                 $COL_DOC_LAST_PAGE INTEGER NOT NULL DEFAULT 1,
                 $COL_DOC_TOTAL_PAGES INTEGER NOT NULL DEFAULT 0,
                 $COL_DOC_SCROLL_OFFSET INTEGER NOT NULL DEFAULT 0,
-                $COL_DOC_FOLDER TEXT NOT NULL DEFAULT ''
+                $COL_DOC_FOLDER TEXT NOT NULL DEFAULT '',
+                $COL_DOC_IS_PINNED INTEGER NOT NULL DEFAULT 0
             );
             """.trimIndent()
         )
@@ -71,6 +73,11 @@ class OtiumDbHelper(private val context: Context) :
             runCatching {
                 db.execSQL("DROP TABLE IF EXISTS highlights")
                 db.execSQL("DROP INDEX IF EXISTS idx_hl_uri_page")
+            }
+        }
+        if (oldVersion < 4) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_DOCUMENTS ADD COLUMN $COL_DOC_IS_PINNED INTEGER NOT NULL DEFAULT 0")
             }
         }
     }

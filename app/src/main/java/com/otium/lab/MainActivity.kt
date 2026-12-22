@@ -4,10 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.otium.lab.library.DocumentStore
@@ -19,6 +21,8 @@ class MainActivity : ComponentActivity() {
     private var incomingPdfTitle by mutableStateOf<String?>(null)
     private var incomingImageUris by mutableStateOf<List<Uri>>(emptyList())
     private var launchQuickScan by mutableStateOf(false)
+    private var volumeShutterTick by mutableIntStateOf(0)
+    private var isScannerActive by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -31,9 +35,23 @@ class MainActivity : ComponentActivity() {
                 incomingImageUris = incomingImageUris,
                 onConsumedIncomingImages = { incomingImageUris = emptyList() },
                 launchQuickScan = launchQuickScan,
-                onConsumedQuickScan = { launchQuickScan = false }
+                onConsumedQuickScan = { launchQuickScan = false },
+                volumeShutterTick = volumeShutterTick,
+                onScannerActiveChanged = { isScannerActive = it }
             )
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (isScannerActive &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            if (event?.repeatCount == 0) {
+                volumeShutterTick++
+            }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     override fun onNewIntent(intent: Intent) {

@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoMode
 import androidx.compose.material.icons.rounded.Exposure
 import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
@@ -29,12 +30,14 @@ fun ScannerTopBar(
     isFlashOn: Boolean,
     showGrid: Boolean = false,
     showExposure: Boolean = false,
+    autoCaptureEnabled: Boolean = true,
     primaryColor: Color,
     statusText: String? = null,
     onClose: () -> Unit,
     onToggleFlash: () -> Unit,
     onToggleGrid: () -> Unit = {},
     onToggleExposure: () -> Unit = {},
+    onToggleAutoCapture: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val activeHudColor = Color(0xFF4ADE80)
@@ -65,6 +68,19 @@ fun ScannerTopBar(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                IconButton(
+                    onClick = onToggleAutoCapture,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(Color.Black.copy(alpha = 0.60f), CircleShape)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoMode,
+                        contentDescription = stringResource(R.string.cam_auto_toggle),
+                        tint = if (autoCaptureEnabled) activeHudColor else Color.White.copy(alpha = 0.65f),
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 IconButton(
                     onClick = onToggleExposure,
                     modifier = Modifier

@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,12 +26,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.otium.lab.BuildConfig
+import com.otium.lab.R
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.library.util.LibraryBackupManager
+import com.otium.lab.scanner.PdfExportQuality
+import com.otium.lab.scanner.PdfPageSize
+import com.otium.lab.scanner.model.ScanFilter
+import com.otium.lab.scanner.store.ScanPreferences
 import com.otium.lab.ui.theme.AppThemeMode
 import com.otium.lab.ui.theme.ThemePreferences
 import com.otium.lab.update.UpdateManager
@@ -56,6 +64,11 @@ fun SettingsSheet(
     val currentTheme = themePreferences.currentTheme.value
     var storageBytes by remember { mutableLongStateOf(0L) }
     var isBackingUp by remember { mutableStateOf(false) }
+    val scanPreferences = remember { ScanPreferences(context) }
+    var autoCaptureDefault by remember { mutableStateOf(scanPreferences.autoCaptureDefault) }
+    var defaultFilter by remember { mutableStateOf(scanPreferences.defaultFilter) }
+    var defaultQuality by remember { mutableStateOf(scanPreferences.defaultQuality) }
+    var defaultPageSize by remember { mutableStateOf(scanPreferences.defaultPageSize) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/zip")
@@ -117,11 +130,100 @@ fun SettingsSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "الإعدادات",
+                text = stringResource(R.string.settings),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
+
+            // Scan defaults card
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_scan_defaults),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_auto_capture),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = autoCaptureDefault,
+                            onCheckedChange = { enabled ->
+                                autoCaptureDefault = enabled
+                                scanPreferences.autoCaptureDefault = enabled
+                            }
+                        )
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_default_filter),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(ScanFilter.entries) { filter ->
+                            ZoetPill(
+                                label = stringResource(filter.labelRes),
+                                selected = defaultFilter == filter,
+                                onClick = {
+                                    defaultFilter = filter
+                                    scanPreferences.defaultFilter = filter
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_default_quality),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(PdfExportQuality.entries) { quality ->
+                            ZoetPill(
+                                label = quality.labelAr,
+                                selected = defaultQuality == quality,
+                                onClick = {
+                                    defaultQuality = quality
+                                    scanPreferences.defaultQuality = quality
+                                }
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(R.string.settings_default_page_size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PdfPageSize.entries.forEach { size ->
+                            ZoetPill(
+                                label = size.labelAr,
+                                selected = defaultPageSize == size,
+                                onClick = {
+                                    defaultPageSize = size
+                                    scanPreferences.defaultPageSize = size
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             // Update card
             Surface(

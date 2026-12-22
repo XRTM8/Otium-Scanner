@@ -61,7 +61,22 @@ class UpdateManager(private val context: Context) {
         }
     }.flowOn(Dispatchers.IO)
 
+    private fun isTrustedDownloadUrl(rawUrl: String): Boolean {
+        val uri = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        return host == "github.com" ||
+            host == "raw.githubusercontent.com" ||
+            host == "objects.githubusercontent.com" ||
+            host == "release-assets.githubusercontent.com" ||
+            host.endsWith(".githubusercontent.com")
+    }
+
     fun downloadUpdate(update: UpdateInfo): Flow<UpdateState> = flow {
+        if (!isTrustedDownloadUrl(update.downloadUrl)) {
+            emit(UpdateState.Error("رابط التحديث غير موثوق"))
+            return@flow
+        }
         emit(UpdateState.Downloading(0f, "0.0", "%.1f".format(update.sizeBytes / (1024f * 1024f))))
 
         val apkFile = File(context.cacheDir, "Otium-update.apk")
@@ -79,6 +94,8 @@ class UpdateManager(private val context: Context) {
             val body = response.body ?: throw IllegalStateException("جسم الاستجابة فارغ")
             val totalBytes = if (update.sizeBytes > 0) update.sizeBytes else body.contentLength()
             var downloaded = 0L
+            var lastEmitTime = 0L
+            var lastEmitPercent = -1
 
             val digest = MessageDigest.getInstance("SHA-256")
             val buffer = ByteArray(8192)
@@ -92,9 +109,15 @@ class UpdateManager(private val context: Context) {
                         downloaded += bytesRead
 
                         val progress = if (totalBytes > 0) downloaded.toFloat() / totalBytes else 0f
-                        val downMb = "%.1f".format(downloaded / (1024f * 1024f))
-                        val totMb = "%.1f".format(totalBytes / (1024f * 1024f))
-                        emit(UpdateState.Downloading(progress, downMb, totMb))
+                        val percent = (progress * 100f).toInt()
+                        val now = System.currentTimeMillis()
+                        if (percent != lastEmitPercent || now - lastEmitTime >= 120L) {
+                            lastEmitPercent = percent
+                            lastEmitTime = now
+                            val downMb = "%.1f".format(downloaded / (1024f * 1024f))
+                            val totMb = "%.1f".format(totalBytes / (1024f * 1024f))
+                            emit(UpdateState.Downloading(progress, downMb, totMb))
+                        }
                     }
                 }
             }
@@ -120,6 +143,10 @@ class UpdateManager(private val context: Context) {
     }.flowOn(Dispatchers.IO)
 
     fun installApk(file: File) {
+        if (!file.exists() || !file.isFile) {
+            android.widget.Toast.makeText(context, "ملف التحديث غير موجود", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 if (!context.packageManager.canRequestPackageInstalls()) {

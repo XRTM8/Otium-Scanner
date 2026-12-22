@@ -26,9 +26,18 @@ object DocumentExporter {
                     put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
                     put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 }
-                val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-                resolver.openOutputStream(destUri)?.use { out ->
-                    inputStream.use { it.copyTo(out) }
+                val destUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: run {
+                    inputStream.close()
+                    return false
+                }
+                val outStream = resolver.openOutputStream(destUri)
+                if (outStream == null) {
+                    inputStream.close()
+                    runCatching { resolver.delete(destUri, null, null) }
+                    return false
+                }
+                inputStream.use { src ->
+                    outStream.use { out -> src.copyTo(out) }
                 }
                 true
             } else {

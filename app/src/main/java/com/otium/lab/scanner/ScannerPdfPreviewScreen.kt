@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -22,8 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.*
@@ -43,7 +46,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.otium.lab.R
+import com.otium.lab.scanner.components.PdfInfoSheet
 import com.otium.lab.scanner.components.PdfPageManagerSheet
+import com.otium.lab.scanner.components.PdfThumbnailScrubber
+import com.otium.lab.scanner.pdf.PdfPrintHelper
 import com.otium.lab.scanner.pdf.SafePdfHandle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -65,6 +71,8 @@ fun ScannerPdfPreviewScreen(
     var errorMsg by remember(activeUri) { mutableStateOf<String?>(null) }
     var isExportingImages by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
+    var showInfoSheet by remember { mutableStateOf(false) }
+    var showScrubber by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isRebuildingPdf by remember { mutableStateOf(false) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
@@ -166,6 +174,17 @@ fun ScannerPdfPreviewScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        enabled = pageCount > 0,
+                        onClick = {
+                            val ok = PdfPrintHelper.printPdf(context, activeUri, title)
+                            if (!ok) {
+                                Toast.makeText(context, context.getString(R.string.pdf_print_failed), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.Rounded.Print, contentDescription = stringResource(R.string.pdf_print))
+                    }
                     IconButton(onClick = { shareOrOpenExternal(openExternal = false) }) {
                         Icon(Icons.Rounded.Share, contentDescription = shareLabel)
                     }
@@ -182,6 +201,11 @@ fun ScannerPdfPreviewScreen(
                                     onClick = { showMoreMenu = false; showPageManager = true }
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.pdf_info_title)) },
+                                leadingIcon = { Icon(Icons.Rounded.Info, contentDescription = null) },
+                                onClick = { showMoreMenu = false; showInfoSheet = true }
+                            )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.pdf_export_jpegs)) },
                                 leadingIcon = { Icon(Icons.Rounded.PhotoLibrary, contentDescription = null) },
@@ -282,26 +306,50 @@ fun ScannerPdfPreviewScreen(
                 }
 
                 if (pageCount > 1) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .navigationBarsPadding()
-                            .padding(bottom = 14.dp)
+                            .padding(bottom = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "$currentPageNum / $pageCount",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                        )
+                        if (showScrubber) {
+                            PdfThumbnailScrubber(
+                                pageCount = pageCount,
+                                currentPageIndex = (currentPageNum - 1).coerceIn(0, pageCount - 1),
+                                onJumpToPage = { idx ->
+                                    scope.launch { listState.animateScrollToItem(idx) }
+                                }
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.clickable { showScrubber = !showScrubber }
+                        ) {
+                            Text(
+                                text = "$currentPageNum / $pageCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showInfoSheet) {
+        PdfInfoSheet(
+            title = title,
+            uri = activeUri,
+            pageCount = pageCount,
+            onDismiss = { showInfoSheet = false }
+        )
     }
 
     if (showPageManager && pageCount > 1) {

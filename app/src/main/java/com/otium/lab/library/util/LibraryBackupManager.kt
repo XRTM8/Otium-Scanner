@@ -19,6 +19,9 @@ import java.util.zip.ZipOutputStream
 object LibraryBackupManager {
 
     private const val METADATA_ENTRY = "metadata.json"
+    private const val MAX_METADATA_BYTES = 5 * 1024 * 1024L // 5 MB
+    private const val MAX_TOTAL_EXTRACTED_BYTES = 512L * 1024 * 1024 // 512 MB
+    private const val MAX_ZIP_ENTRIES = 500
 
     suspend fun exportBackupZip(
         context: Context,
@@ -47,6 +50,7 @@ object LibraryBackupManager {
                             put("folder", doc.folder)
                             put("timestamp", doc.timestamp)
                             put("totalPages", doc.totalPages)
+                            put("isPinned", doc.isPinned)
                         }
                     )
                     exportedCount++
@@ -72,12 +76,29 @@ object LibraryBackupManager {
 
         context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
             ZipInputStream(rawIn).use { zip ->
+                var entryCount = 0
+                var totalExtractedBytes = 0L
+                val buffer = ByteArray(8192)
                 var entry = zip.nextEntry
                 while (entry != null) {
+                    entryCount++
+                    if (entryCount > MAX_ZIP_ENTRIES) {
+                        throw SecurityException("Backup archive exceeds maximum allowed entries")
+                    }
                     if (!entry.isDirectory) {
                         val name = entry.name
                         if (name == METADATA_ENTRY) {
-                            metadataJson = zip.readBytes().toString(Charsets.UTF_8)
+                            val out = java.io.ByteArrayOutputStream()
+                            var metaRead = 0L
+                            var n: Int
+                            while (zip.read(buffer).also { n = it } != -1) {
+                                metaRead += n
+                                if (metaRead > MAX_METADATA_BYTES) {
+                                    throw SecurityException("Backup metadata exceeds maximum allowed size")
+                                }
+                                out.write(buffer, 0, n)
+                            }
+                            metadataJson = out.toByteArray().toString(Charsets.UTF_8)
                         } else if (name.startsWith("pdfs/") && name.endsWith(".pdf", ignoreCase = true)) {
                             val baseName = File(name).name
                             var destFile = File(scansDir, baseName)
@@ -91,7 +112,22 @@ object LibraryBackupManager {
                                 destFile = File(scansDir, "${stem}_$suffix.pdf")
                                 suffix++
                             }
-                            destFile.outputStream().use { out -> zip.copyTo(out) }
+                            var copiedOk = false
+                            try {
+                                destFile.outputStream().use { out ->
+                                    var n: Int
+                                    while (zip.read(buffer).also { n = it } != -1) {
+                                        totalExtractedBytes += n
+                                        if (totalExtractedBytes > MAX_TOTAL_EXTRACTED_BYTES) {
+                                            throw SecurityException("Backup exceeds maximum extracted size")
+                                        }
+                                        out.write(buffer, 0, n)
+                                    }
+                                }
+                                copiedOk = true
+                            } finally {
+                                if (!copiedOk && destFile.exists()) destFile.delete()
+                            }
                             extractedFiles[baseName] = destFile
                         }
                     }
@@ -118,9 +154,11 @@ object LibraryBackupManager {
             val title = meta?.optString("title")?.ifBlank { null } ?: file.nameWithoutExtension
             val folder = meta?.optString("folder").orEmpty()
             val totalPages = meta?.optInt("totalPages", 0) ?: 0
+            val isPinned = meta?.optBoolean("isPinned", false) ?: false
             val uri = Uri.fromFile(file)
             documentStore.addOrUpdateDocument(uri, title, isScanned = true, total = totalPages)
             if (folder.isNotBlank()) documentStore.updateFolder(uri, folder)
+            if (isPinned) documentStore.togglePinned(uri)
             restored++
         }
         restored

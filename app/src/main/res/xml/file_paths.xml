@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <files-path name="internal_files" path="." />
+    <!-- Restrict shared internal files strictly to exported PDFs (never expose DB, drafts, or signatures) -->
+    <files-path name="scanned_pdfs" path="scans/" />
     <cache-path name="cached_updates" path="." />
-    <external-files-path name="external_files" path="." />
-    <external-cache-path name="external_cached_updates" path="." />
 </paths>

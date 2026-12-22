@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.BrandingWatermark
 import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -33,11 +34,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.otium.lab.R
 import com.otium.lab.scanner.components.DocumentSaveNameDialog
+import com.otium.lab.scanner.components.PageAdjustDialog
+import com.otium.lab.scanner.components.PageWatermarkDialog
 import com.otium.lab.scanner.components.SignaturePadDialog
 import com.otium.lab.scanner.components.SignaturePlacementDialog
 import com.otium.lab.scanner.model.ScanFilter
 import com.otium.lab.ui.components.ZoetPill
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,6 +60,7 @@ fun ScanReviewScreen(
     onRotate: (Int) -> Unit,
     onDeskew: (Int) -> Unit = {},
     onStampSignature: (Int, Bitmap, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onApplyEditBitmap: (Int, Bitmap) -> Unit = { _, _ -> },
     onEditPage: (Int) -> Unit = {},
     onDelete: (Int) -> Unit,
     onApplyFilterAll: (ScanFilter) -> Unit = {},
@@ -65,6 +71,8 @@ fun ScanReviewScreen(
     var previewIndex by remember { mutableStateOf<Int?>(null) }
     var toolsPageIndex by remember { mutableStateOf<Int?>(null) }
     var signingPageIndex by remember { mutableStateOf<Int?>(null) }
+    var adjustingPageIndex by remember { mutableStateOf<Int?>(null) }
+    var watermarkingPageIndex by remember { mutableStateOf<Int?>(null) }
     var placingSignature by remember { mutableStateOf<Pair<Int, Bitmap>?>(null) }
     var activeBatchFilter by remember { mutableStateOf<ScanFilter?>(null) }
 
@@ -232,6 +240,16 @@ fun ScanReviewScreen(
                             onDeskew(idx)
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        PageToolRow(Icons.Rounded.BrightnessMedium, stringResource(R.string.tool_adjust_page)) {
+                            toolsPageIndex = null
+                            adjustingPageIndex = idx
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        PageToolRow(Icons.AutoMirrored.Rounded.BrandingWatermark, stringResource(R.string.tool_watermark_page)) {
+                            toolsPageIndex = null
+                            watermarkingPageIndex = idx
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         PageToolRow(Icons.Rounded.Draw, "إضافة توقيع إلكتروني") {
                             toolsPageIndex = null
                             signingPageIndex = idx
@@ -317,6 +335,28 @@ fun ScanReviewScreen(
                 }
             }
         }
+    }
+
+    adjustingPageIndex?.takeIf { it in pages.indices }?.let { idx ->
+        PageAdjustDialog(
+            pageFile = pages[idx],
+            onApply = { edited ->
+                adjustingPageIndex = null
+                onApplyEditBitmap(idx, edited)
+            },
+            onDismiss = { adjustingPageIndex = null }
+        )
+    }
+
+    watermarkingPageIndex?.takeIf { it in pages.indices }?.let { idx ->
+        PageWatermarkDialog(
+            pageFile = pages[idx],
+            onApply = { edited ->
+                watermarkingPageIndex = null
+                onApplyEditBitmap(idx, edited)
+            },
+            onDismiss = { watermarkingPageIndex = null }
+        )
     }
 
     signingPageIndex?.let { idx ->

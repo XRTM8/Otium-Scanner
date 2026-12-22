@@ -13,6 +13,7 @@ import com.otium.lab.R
 import com.otium.lab.library.DocumentStore
 import com.otium.lab.scanner.model.ScanFilter
 import com.otium.lab.scanner.store.ScanDraftStorage
+import com.otium.lab.scanner.store.ScanPreferences
 import com.otium.lab.scanner.util.ImageProcessingUtils
 import com.otium.lab.scanner.util.ScanPageProcessor
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +35,7 @@ class ScanSessionState(
     private val scope: CoroutineScope,
     private val documentStore: DocumentStore,
     private val draftStorage: ScanDraftStorage = ScanDraftStorage(context),
+    private val scanPreferences: ScanPreferences = ScanPreferences(context),
     private val onMessage: ((message: String, isLong: Boolean) -> Unit)? = null
 ) {
     var capturedImageBytes by mutableStateOf<ByteArray?>(null)
@@ -299,7 +301,7 @@ class ScanSessionState(
         }
     }
 
-    fun quickProcessAndStagePage(rawBytes: ByteArray, defaultFilter: ScanFilter = ScanFilter.MAGIC_COLOR) {
+    fun quickProcessAndStagePage(rawBytes: ByteArray, defaultFilter: ScanFilter = scanPreferences.defaultFilter) {
         val generation = sessionGeneration
         isStagingPage = true
         scope.launch {
@@ -493,6 +495,33 @@ class ScanSessionState(
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to stamp signature", t)
                 emitMessage(context.getString(R.string.scan_err_signature_failed))
+            } finally {
+                isStagingPage = false
+            }
+        }
+    }
+
+    fun updatePageWithBitmap(index: Int, bitmap: Bitmap) {
+        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            return
+        }
+        isStagingPage = true
+        scope.launch {
+            try {
+                val updatedFile = withContext(Dispatchers.Default) {
+                    val bytes = ScanPageProcessor.compressBitmapToJpeg(bitmap)
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                    withContext(Dispatchers.IO) { draftStorage.writePageFile(bytes) }
+                }
+                if (index in accumulatedPageFiles.indices) {
+                    replacePageFile(index, updatedFile)
+                } else {
+                    updatedFile.delete()
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to update edited page", t)
+                emitMessage(context.getString(R.string.scan_err_process_page))
             } finally {
                 isStagingPage = false
             }
