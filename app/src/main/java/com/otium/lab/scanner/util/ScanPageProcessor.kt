@@ -18,6 +18,22 @@ object ScanPageProcessor {
     private const val DEFAULT_JPEG_QUALITY = 92
     private const val ID_CARD_PAGE_WIDTH = 1654
     private const val ID_CARD_PAGE_HEIGHT = 2339
+    private const val MAX_STAMP_DIM = 2480
+
+    private fun decodeSampledFile(path: String, maxDim: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        val w = bounds.outWidth
+        val h = bounds.outHeight
+        if (w <= 0 || h <= 0) return null
+        var inSampleSize = 1
+        while (maxOf(w, h) / inSampleSize > maxDim) inSampleSize *= 2
+        val opts = BitmapFactory.Options().apply {
+            this.inSampleSize = inSampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(path, opts)
+    }
 
     fun compressBitmapToJpeg(bitmap: Bitmap, quality: Int = DEFAULT_JPEG_QUALITY): ByteArray {
         val stream = ByteArrayOutputStream()
@@ -85,20 +101,32 @@ object ScanPageProcessor {
         signatureBitmap: Bitmap,
         normX: Float = 0.64f,
         normY: Float = 0.80f,
-        normW: Float = 0.28f
+        normW: Float = 0.28f,
+        rotationDeg: Float = 0f
     ): ByteArray? {
-        val pageBmp = BitmapFactory.decodeFile(pagePath) ?: return null
-        val mutable = pageBmp.copy(Bitmap.Config.ARGB_8888, true)
+        val pageBmp = decodeSampledFile(pagePath, MAX_STAMP_DIM) ?: return null
+        val mutable = pageBmp.copy(Bitmap.Config.ARGB_8888, true) ?: run {
+            pageBmp.recycle()
+            return null
+        }
         pageBmp.recycle()
         return try {
             val canvas = Canvas(mutable)
-            val sigW = (mutable.width * normW.coerceIn(0.10f, 0.70f)).toInt().coerceAtLeast(60)
+            val sigW = (mutable.width * normW.coerceIn(0.10f, 0.75f)).toInt().coerceAtLeast(60)
             val sigH = (sigW * (signatureBitmap.height.toFloat() / signatureBitmap.width.coerceAtLeast(1)))
                 .toInt()
                 .coerceAtLeast(25)
             val left = (mutable.width * normX).toInt().coerceIn(0, (mutable.width - sigW).coerceAtLeast(0))
             val top = (mutable.height * normY).toInt().coerceIn(0, (mutable.height - sigH).coerceAtLeast(0))
-            canvas.drawBitmap(signatureBitmap, null, Rect(left, top, left + sigW, top + sigH), null)
+            val dst = Rect(left, top, left + sigW, top + sigH)
+            if (kotlin.math.abs(rotationDeg) > 0.2f) {
+                canvas.save()
+                canvas.rotate(rotationDeg, dst.exactCenterX(), dst.exactCenterY())
+                canvas.drawBitmap(signatureBitmap, null, dst, null)
+                canvas.restore()
+            } else {
+                canvas.drawBitmap(signatureBitmap, null, dst, null)
+            }
             compressBitmapToJpeg(mutable)
         } finally {
             mutable.recycle()

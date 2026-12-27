@@ -2,12 +2,11 @@ package com.otium.lab.scanner.components
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
-import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
@@ -55,8 +54,7 @@ fun CropFilterTopBar(
                 }
             }
             IconButton(onClick = onRotate) {
-                @Suppress("DEPRECATION")
-                Icon(Icons.Rounded.RotateRight, contentDescription = stringResource(R.string.rotate_90))
+                Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = stringResource(R.string.rotate_90))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(

@@ -31,7 +31,6 @@ fun ScannerTopBar(
     showGrid: Boolean = false,
     showExposure: Boolean = false,
     autoCaptureEnabled: Boolean = true,
-    primaryColor: Color,
     statusText: String? = null,
     onClose: () -> Unit,
     onToggleFlash: () -> Unit,
@@ -57,7 +56,7 @@ fun ScannerTopBar(
             IconButton(
                 onClick = onClose,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(48.dp)
                     .background(Color.Black.copy(alpha = 0.60f), CircleShape)
             ) {
                 Icon(
@@ -67,11 +66,11 @@ fun ScannerTopBar(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IconButton(
                     onClick = onToggleAutoCapture,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Color.Black.copy(alpha = 0.60f), CircleShape)
                 ) {
                     Icon(
@@ -84,7 +83,7 @@ fun ScannerTopBar(
                 IconButton(
                     onClick = onToggleExposure,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Color.Black.copy(alpha = 0.60f), CircleShape)
                 ) {
                     Icon(
@@ -97,7 +96,7 @@ fun ScannerTopBar(
                 IconButton(
                     onClick = onToggleGrid,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Color.Black.copy(alpha = 0.60f), CircleShape)
                 ) {
                     Icon(
@@ -110,7 +109,7 @@ fun ScannerTopBar(
                 IconButton(
                     onClick = onToggleFlash,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .background(Color.Black.copy(alpha = 0.60f), CircleShape)
                 ) {
                     Icon(

@@ -7,16 +7,18 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.Color
+import com.otium.lab.R
 
 enum class AppThemeMode(
+    val labelRes: Int,
     val labelAr: String,
     val isLightAppearance: Boolean
 ) {
-    AMOLED("أسود OLED", false),
-    LIGHT("أبيض ناصع", true)
+    AMOLED(R.string.theme_amoled, "أسود OLED", false),
+    LIGHT(R.string.theme_light, "أبيض ناصع", true)
 }
 
-// ZOETX-inspired Pure OLED Dark Palette
+// Pure OLED Dark Palette
 val AmoledPalette = darkColorScheme(
     primary = Color(0xFFFFFFFF),
     onPrimary = Color(0xFF000000),

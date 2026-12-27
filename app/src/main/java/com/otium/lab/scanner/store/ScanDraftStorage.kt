@@ -1,6 +1,7 @@
 package com.otium.lab.scanner.store
 
 import android.content.Context
+import com.otium.lab.scanner.model.PageEditStack
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -18,7 +19,8 @@ class ScanDraftStorage(private val rootDir: File) {
 
     data class DraftSnapshot(
         val pages: List<File>,
-        val rawOriginals: Map<String, File>
+        val rawOriginals: Map<String, File>,
+        val editStacks: Map<String, PageEditStack> = emptyMap()
     )
 
     private val manifestFile: File
@@ -34,7 +36,11 @@ class ScanDraftStorage(private val rootDir: File) {
         return file
     }
 
-    fun saveManifest(pages: List<File>, rawOriginals: Map<String, File>) {
+    fun saveManifest(
+        pages: List<File>,
+        rawOriginals: Map<String, File>,
+        editStacks: Map<String, PageEditStack> = emptyMap()
+    ) {
         if (pages.isEmpty()) {
             deleteManifest()
             return
@@ -47,6 +53,10 @@ class ScanDraftStorage(private val rootDir: File) {
             val rawFile = rawOriginals[page.absolutePath]
             if (rawFile != null && rawFile.exists()) {
                 obj.put(KEY_RAW, rawFile.name)
+            }
+            val stack = editStacks[page.absolutePath]
+            if (stack != null && (stack.canUndo || stack.canRedo)) {
+                obj.put(KEY_EDIT_STACK, stack.toJson())
             }
             array.put(obj)
         }
@@ -67,20 +77,28 @@ class ScanDraftStorage(private val rootDir: File) {
         val target = File(rootDir, MANIFEST_NAME)
         if (!target.exists() || !target.isFile) return null
         return runCatching {
+            val canonicalRoot = rootDir.canonicalFile
             val array = JSONArray(target.readText())
             val pages = mutableListOf<File>()
             val raws = mutableMapOf<String, File>()
+            val stacks = mutableMapOf<String, PageEditStack>()
             for (i in 0 until array.length()) {
                 val obj = array.optJSONObject(i) ?: continue
                 val pageName = obj.optString(KEY_PAGE).takeIf { it.isNotBlank() } ?: continue
-                val pageFile = File(rootDir, pageName)
+                val pageFile = resolveContainedFile(canonicalRoot, pageName) ?: continue
                 if (!pageFile.exists() || !pageFile.isFile) continue
                 pages.add(pageFile)
                 val rawName = obj.optString(KEY_RAW).takeIf { it.isNotBlank() }
                 if (rawName != null) {
-                    val rawFile = File(rootDir, rawName)
-                    if (rawFile.exists() && rawFile.isFile) {
+                    val rawFile = resolveContainedFile(canonicalRoot, rawName)
+                    if (rawFile != null && rawFile.exists() && rawFile.isFile) {
                         raws[pageFile.absolutePath] = rawFile
+                    }
+                }
+                obj.optJSONObject(KEY_EDIT_STACK)?.let { stackJson ->
+                    val stack = PageEditStack.fromJson(stackJson)
+                    if (stack.canUndo || stack.canRedo) {
+                        stacks[pageFile.absolutePath] = stack
                     }
                 }
             }
@@ -88,9 +106,16 @@ class ScanDraftStorage(private val rootDir: File) {
                 deleteManifest()
                 null
             } else {
-                DraftSnapshot(pages = pages, rawOriginals = raws)
+                DraftSnapshot(pages = pages, rawOriginals = raws, editStacks = stacks)
             }
         }.getOrNull()
+    }
+
+    private fun resolveContainedFile(canonicalRoot: File, entryName: String): File? {
+        if (entryName.contains('/') || entryName.contains('\\') || entryName.contains("..")) return null
+        val candidate = File(canonicalRoot, entryName).canonicalFile
+        val rootPrefix = canonicalRoot.path.let { if (it.endsWith(File.separator)) it else it + File.separator }
+        return candidate.takeIf { it.path.startsWith(rootPrefix) }
     }
 
     fun deleteManifest() {
@@ -121,5 +146,6 @@ class ScanDraftStorage(private val rootDir: File) {
         private const val MANIFEST_NAME = "draft.json"
         private const val KEY_PAGE = "page"
         private const val KEY_RAW = "raw"
+        private const val KEY_EDIT_STACK = "ops"
     }
 }

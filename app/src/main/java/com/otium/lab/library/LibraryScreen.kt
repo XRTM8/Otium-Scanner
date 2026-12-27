@@ -35,7 +35,10 @@ import com.otium.lab.library.components.*
 import com.otium.lab.scanner.PdfExporter
 import com.otium.lab.scanner.components.DraftRecoveryBanner
 import com.otium.lab.ui.components.ZoetPill
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -67,13 +70,26 @@ fun LibraryScreen(
     var showBatchFolderDialog by remember { mutableStateOf(false) }
     var folderToManage by remember { mutableStateOf<String?>(null) }
     var pendingDeleteUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val pendingDeleteDocs = remember { mutableStateMapOf<String, StoredDocument>() }
     var isInitialLoading by remember { mutableStateOf(true) }
     var selectedFilterIndex by remember { mutableIntStateOf(0) } // 0=All, 1=Favorites, 2=Scanned, 3=PDF
     var selectedFolder by remember { mutableStateOf<String?>(null) }
     var sortByName by remember { mutableStateOf(false) }
     var isGridView by remember { mutableStateOf(true) }
-    var selectedUris by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedUris by remember { mutableStateOf<List<String>>(emptyList()) }
     var isMerging by remember { mutableStateOf(false) }
+
+    DisposableEffect(documentStore) {
+        onDispose {
+            val remaining = pendingDeleteDocs.values.toList()
+            if (remaining.isNotEmpty()) {
+                pendingDeleteDocs.clear()
+                CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                    remaining.forEach { documentStore.deleteDocument(it) }
+                }
+            }
+        }
+    }
 
     LaunchedEffect(refreshKey) {
         documents = withContext(Dispatchers.IO) { documentStore.getDocuments() }
@@ -121,7 +137,10 @@ fun LibraryScreen(
                     else -> true
                 }
                 val matchesFolder = selectedFolder == null || doc.folder == selectedFolder
-                val matchesSearch = searchQuery.isBlank() || doc.title.contains(searchQuery.trim(), ignoreCase = true)
+                val query = searchQuery.trim()
+                val matchesSearch = query.isBlank() ||
+                    doc.title.contains(query, ignoreCase = true) ||
+                    doc.folder.contains(query, ignoreCase = true)
                 matchesCategory && matchesFolder && matchesSearch
             }
             .let { list ->
@@ -155,6 +174,7 @@ fun LibraryScreen(
     }
 
     fun deleteWithUndo(doc: StoredDocument) {
+        pendingDeleteDocs[doc.uriString] = doc
         pendingDeleteUris = pendingDeleteUris + doc.uriString
         scope.launch {
             val result = snackbarHostState.showSnackbar(
@@ -163,12 +183,18 @@ fun LibraryScreen(
                 duration = SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) {
+                pendingDeleteDocs.remove(doc.uriString)
                 pendingDeleteUris = pendingDeleteUris - doc.uriString
             } else {
-                withContext(Dispatchers.IO) { documentStore.deleteDocument(doc) }
-                val updated = withContext(Dispatchers.IO) { documentStore.getDocuments() }
+                val removed = pendingDeleteDocs.remove(doc.uriString)
+                if (removed != null) {
+                    val updated = withContext(Dispatchers.IO) {
+                        documentStore.deleteDocument(removed)
+                        documentStore.getDocuments()
+                    }
+                    documents = updated
+                }
                 pendingDeleteUris = pendingDeleteUris - doc.uriString
-                documents = updated
             }
         }
     }
@@ -228,7 +254,7 @@ fun LibraryScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { selectedUris = emptySet() }) {
+                        IconButton(onClick = { selectedUris = emptyList() }) {
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
                         }
                         Text(
@@ -237,8 +263,8 @@ fun LibraryScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
-                            selectedUris = if (selectedUris.size == filtered.size) emptySet()
-                            else filtered.map { it.uriString }.toSet()
+                            selectedUris = if (selectedUris.size == filtered.size) emptyList()
+                            else filtered.map { it.uriString }
                         }) {
                             Icon(Icons.Rounded.SelectAll, contentDescription = stringResource(R.string.select_all))
                         }
@@ -249,13 +275,15 @@ fun LibraryScreen(
                             TextButton(
                                 enabled = !isMerging,
                                 onClick = {
-                                    val targets = visibleDocs.filter { it.uriString in selectedUris }
+                                    val docsByUri = visibleDocs.associateBy { it.uriString }
+                                    val targets = selectedUris.mapNotNull { docsByUri[it] }
+                                    if (targets.size < 2) return@TextButton
                                     isMerging = true
                                     scope.launch {
                                         try {
-                                            val merged = PdfExporter.mergePdfUris(context, targets.map { it.uri })
-                                            val mergedUri = Uri.fromFile(merged)
-                                            withContext(Dispatchers.IO) {
+                                            val updated = withContext(Dispatchers.IO) {
+                                                val merged = PdfExporter.mergePdfUris(context, targets.map { it.uri })
+                                                val mergedUri = Uri.fromFile(merged)
                                                 val pages = PdfExporter.countPdfPages(context, mergedUri)
                                                 documentStore.addOrUpdateDocument(
                                                     mergedUri,
@@ -263,10 +291,13 @@ fun LibraryScreen(
                                                     isScanned = true,
                                                     total = pages
                                                 )
+                                                documentStore.getDocuments()
                                             }
-                                            documents = withContext(Dispatchers.IO) { documentStore.getDocuments() }
-                                            selectedUris = emptySet()
+                                            documents = updated
+                                            selectedUris = emptyList()
                                             Toast.makeText(context, "تم دمج الملفات بنجاح", Toast.LENGTH_SHORT).show()
+                                        } catch (ce: CancellationException) {
+                                            throw ce
                                         } catch (t: Throwable) {
                                             Toast.makeText(context, t.localizedMessage ?: "", Toast.LENGTH_LONG).show()
                                         } finally {
@@ -281,9 +312,11 @@ fun LibraryScreen(
                             }
                         }
                         IconButton(onClick = {
-                            val targets = visibleDocs.filter { it.uriString in selectedUris }
+                            val docsByUri = visibleDocs.associateBy { it.uriString }
+                            val targets = selectedUris.mapNotNull { docsByUri[it] }
                             val targetUris = targets.map { it.uriString }.toSet()
-                            selectedUris = emptySet()
+                            selectedUris = emptyList()
+                            targets.forEach { pendingDeleteDocs[it.uriString] = it }
                             pendingDeleteUris = pendingDeleteUris + targetUris
                             scope.launch {
                                 val res = snackbarHostState.showSnackbar(
@@ -292,12 +325,18 @@ fun LibraryScreen(
                                     duration = SnackbarDuration.Short
                                 )
                                 if (res == SnackbarResult.ActionPerformed) {
+                                    targetUris.forEach { pendingDeleteDocs.remove(it) }
                                     pendingDeleteUris = pendingDeleteUris - targetUris
                                 } else {
-                                    withContext(Dispatchers.IO) { targets.forEach { documentStore.deleteDocument(it) } }
-                                    val updated = withContext(Dispatchers.IO) { documentStore.getDocuments() }
+                                    val toDelete = targetUris.mapNotNull { pendingDeleteDocs.remove(it) }
+                                    if (toDelete.isNotEmpty()) {
+                                        val updated = withContext(Dispatchers.IO) {
+                                            toDelete.forEach { documentStore.deleteDocument(it) }
+                                            documentStore.getDocuments()
+                                        }
+                                        documents = updated
+                                    }
                                     pendingDeleteUris = pendingDeleteUris - targetUris
-                                    documents = updated
                                 }
                             }
                         }) {
@@ -550,7 +589,7 @@ fun LibraryScreen(
             onImagesToPdf = { galleryImportLauncher.launch("image/*") },
             onMergePdfs = {
                 if (visibleDocs.size >= 2) {
-                    selectedUris = visibleDocs.take(2).map { it.uriString }.toSet()
+                    selectedUris = visibleDocs.take(2).map { it.uriString }
                 } else {
                     openPdfLauncher.launch(arrayOf("application/pdf"))
                 }
@@ -597,9 +636,10 @@ fun LibraryScreen(
             initialFolder = "",
             existingFolders = folders,
             onConfirm = { newFolder ->
-                val uris = visibleDocs.filter { it.uriString in selectedUris }.map { it.uri }
+                val docsByUri = visibleDocs.associateBy { it.uriString }
+                val uris = selectedUris.mapNotNull { docsByUri[it]?.uri }
                 showBatchFolderDialog = false
-                selectedUris = emptySet()
+                selectedUris = emptyList()
                 scope.launch(Dispatchers.IO) {
                     documentStore.updateFolderBatch(uris, newFolder)
                     val updated = documentStore.getDocuments()

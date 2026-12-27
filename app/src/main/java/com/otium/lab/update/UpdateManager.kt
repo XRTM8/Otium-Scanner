@@ -2,20 +2,29 @@ package com.otium.lab.update
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.otium.lab.BuildConfig
+import com.otium.lab.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class UpdateInfo(
     val version: String,
@@ -35,11 +44,16 @@ sealed interface UpdateState {
     data class Error(val message: String) : UpdateState
 }
 
-class UpdateManager(private val context: Context) {
+class UpdateManager(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val isDownloading = AtomicBoolean(false)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
         .build()
 
     private val feedUrl = "https://github.com/XRTM8/Otium-Scanner/releases/latest/download/latest.json"
@@ -57,111 +71,246 @@ class UpdateManager(private val context: Context) {
                 emit(UpdateState.UpToDate(current))
             }
         } catch (e: Exception) {
-            emit(UpdateState.Error(e.localizedMessage ?: "فشل فحص التحديثات"))
+            emit(UpdateState.Error(e.localizedMessage ?: appContext.getString(R.string.update_err_check_failed)))
         }
     }.flowOn(Dispatchers.IO)
 
     private fun isTrustedDownloadUrl(rawUrl: String): Boolean {
         val uri = runCatching { android.net.Uri.parse(rawUrl) }.getOrNull() ?: return false
         if (!uri.scheme.equals("https", ignoreCase = true)) return false
-        val host = uri.host?.lowercase() ?: return false
+        val host = uri.host?.lowercase(Locale.US) ?: return false
         return host == "github.com" ||
+            host == "api.github.com" ||
             host == "raw.githubusercontent.com" ||
             host == "objects.githubusercontent.com" ||
             host == "release-assets.githubusercontent.com" ||
             host.endsWith(".githubusercontent.com")
     }
 
+    private fun executeTrustedCall(initialRequest: Request, maxRedirects: Int = 5): Response {
+        var currentRequest = initialRequest
+        var redirects = 0
+        while (true) {
+            val urlString = currentRequest.url.toString()
+            if (!isTrustedDownloadUrl(urlString)) {
+                throw SecurityException(appContext.getString(R.string.update_err_untrusted_url))
+            }
+            val response = client.newCall(currentRequest).execute()
+            val code = response.code
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                val location = response.header("Location")
+                response.close()
+                if (location.isNullOrBlank()) {
+                    throw IllegalStateException(appContext.getString(R.string.update_err_untrusted_url))
+                }
+                if (++redirects > maxRedirects) {
+                    throw IllegalStateException(appContext.getString(R.string.update_err_too_many_redirects))
+                }
+                val nextUrl = currentRequest.url.resolve(location)
+                    ?: throw SecurityException(appContext.getString(R.string.update_err_untrusted_url))
+                currentRequest = currentRequest.newBuilder().url(nextUrl).build()
+                continue
+            }
+            return response
+        }
+    }
+
+    private fun readBoundedString(body: ResponseBody, maxBytes: Int): String {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4096)
+        var total = 0
+        body.byteStream().use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalStateException("Response exceeded size limit")
+                }
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     fun downloadUpdate(update: UpdateInfo): Flow<UpdateState> = flow {
         if (!isTrustedDownloadUrl(update.downloadUrl)) {
-            emit(UpdateState.Error("رابط التحديث غير موثوق"))
+            emit(UpdateState.Error(appContext.getString(R.string.update_err_untrusted_url)))
             return@flow
         }
-        emit(UpdateState.Downloading(0f, "0.0", "%.1f".format(update.sizeBytes / (1024f * 1024f))))
+        if (!isDownloading.compareAndSet(false, true)) {
+            emit(UpdateState.Error(appContext.getString(R.string.update_err_already_downloading)))
+            return@flow
+        }
 
-        val apkFile = File(context.cacheDir, "Otium-update.apk")
-        if (apkFile.exists()) apkFile.delete()
+        val updatesDir = File(appContext.cacheDir, "updates").apply { mkdirs() }
+        val apkFile = File(updatesDir, "Otium-update.apk")
 
         try {
+            emit(
+                UpdateState.Downloading(
+                    0f,
+                    "0.0",
+                    String.format(Locale.US, "%.1f", update.sizeBytes / (1024f * 1024f))
+                )
+            )
+            if (apkFile.exists()) apkFile.delete()
+
             val request = Request.Builder().url(update.downloadUrl).build()
-            val response = client.newCall(request).execute()
+            executeTrustedCall(request).use { response ->
+                if (!response.isSuccessful) {
+                    emit(UpdateState.Error(appContext.getString(R.string.update_err_http_code, response.code)))
+                    return@flow
+                }
 
-            if (!response.isSuccessful) {
-                emit(UpdateState.Error("فشل تحميل التحديث: رمز الاستجابة ${response.code}"))
-                return@flow
-            }
+                val body = response.body
+                    ?: throw IllegalStateException(appContext.getString(R.string.update_err_empty_body))
+                val totalBytes = if (update.sizeBytes > 0) update.sizeBytes else body.contentLength()
+                var downloaded = 0L
+                var lastEmitTime = 0L
+                var lastEmitPercent = -1
 
-            val body = response.body ?: throw IllegalStateException("جسم الاستجابة فارغ")
-            val totalBytes = if (update.sizeBytes > 0) update.sizeBytes else body.contentLength()
-            var downloaded = 0L
-            var lastEmitTime = 0L
-            var lastEmitPercent = -1
+                val digest = MessageDigest.getInstance("SHA-256")
+                val buffer = ByteArray(8192)
 
-            val digest = MessageDigest.getInstance("SHA-256")
-            val buffer = ByteArray(8192)
+                body.byteStream().use { input ->
+                    FileOutputStream(apkFile).use { output ->
+                        var bytesRead: Int
+                        while (input.read(buffer).also { bytesRead = it } != -1) {
+                            output.write(buffer, 0, bytesRead)
+                            digest.update(buffer, 0, bytesRead)
+                            downloaded += bytesRead
 
-            body.byteStream().use { input ->
-                FileOutputStream(apkFile).use { output ->
-                    var bytesRead: Int
-                    while (input.read(buffer).also { bytesRead = it } != -1) {
-                        output.write(buffer, 0, bytesRead)
-                        digest.update(buffer, 0, bytesRead)
-                        downloaded += bytesRead
-
-                        val progress = if (totalBytes > 0) downloaded.toFloat() / totalBytes else 0f
-                        val percent = (progress * 100f).toInt()
-                        val now = System.currentTimeMillis()
-                        if (percent != lastEmitPercent || now - lastEmitTime >= 120L) {
-                            lastEmitPercent = percent
-                            lastEmitTime = now
-                            val downMb = "%.1f".format(downloaded / (1024f * 1024f))
-                            val totMb = "%.1f".format(totalBytes / (1024f * 1024f))
-                            emit(UpdateState.Downloading(progress, downMb, totMb))
+                            val progress = if (totalBytes > 0) downloaded.toFloat() / totalBytes else 0f
+                            val percent = (progress * 100f).toInt()
+                            val now = System.currentTimeMillis()
+                            if (percent != lastEmitPercent || now - lastEmitTime >= 120L) {
+                                lastEmitPercent = percent
+                                lastEmitTime = now
+                                val downMb = String.format(Locale.US, "%.1f", downloaded / (1024f * 1024f))
+                                val totMb = String.format(Locale.US, "%.1f", totalBytes / (1024f * 1024f))
+                                emit(UpdateState.Downloading(progress, downMb, totMb))
+                            }
                         }
                     }
                 }
-            }
 
-            // Verify SHA-256 checksum strictly
-            if (update.sha256.isBlank()) {
-                apkFile.delete()
-                emit(UpdateState.Error("تعذر التحقق من بصمة الأمان (SHA-256 مفقود)"))
-                return@flow
-            }
-            val computedHash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (!computedHash.equals(update.sha256, ignoreCase = true)) {
-                apkFile.delete()
-                emit(UpdateState.Error("فشل التحقق من أمان التحديث: البصمة المشفرة غير متطابقة"))
-                return@flow
-            }
+                // Verify SHA-256 checksum strictly
+                if (update.sha256.isBlank()) {
+                    apkFile.delete()
+                    emit(UpdateState.Error(appContext.getString(R.string.update_err_sha_missing)))
+                    return@flow
+                }
+                val computedHash = digest.digest().joinToString("") { String.format(Locale.US, "%02x", it) }
+                if (!computedHash.equals(update.sha256, ignoreCase = true)) {
+                    apkFile.delete()
+                    emit(UpdateState.Error(appContext.getString(R.string.update_err_sha_mismatch)))
+                    return@flow
+                }
 
-            emit(UpdateState.ReadyToInstall(apkFile))
+                // Verify signing certificate matches currently installed package (when retrievable)
+                if (!verifyApkSignature(apkFile)) {
+                    apkFile.delete()
+                    emit(UpdateState.Error(appContext.getString(R.string.update_err_sig_mismatch)))
+                    return@flow
+                }
+
+                emit(UpdateState.ReadyToInstall(apkFile))
+            }
         } catch (e: Exception) {
             apkFile.delete()
-            emit(UpdateState.Error(e.localizedMessage ?: "حدث خطأ أثناء تحميل التحديث"))
+            emit(UpdateState.Error(e.localizedMessage ?: appContext.getString(R.string.update_err_download_failed)))
+        } finally {
+            isDownloading.set(false)
         }
     }.flowOn(Dispatchers.IO)
 
+    private fun verifyApkSignature(apkFile: File): Boolean {
+        val installedDigests = getInstalledSignatureDigests()
+        if (installedDigests.isEmpty()) return true
+
+        val archiveInfo = getArchivePackageInfo(apkFile) ?: return false
+        if (archiveInfo.packageName != appContext.packageName) return false
+        val archiveDigests = extractSignatureDigests(archiveInfo)
+        return archiveDigests.isNotEmpty() && archiveDigests.any { it in installedDigests }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getInstalledSignatureDigests(): Set<String> {
+        return runCatching {
+            val pm = appContext.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(appContext.packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageInfo(appContext.packageName, flags)
+            }
+            extractSignatureDigests(pkgInfo)
+        }.getOrDefault(emptySet())
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getArchivePackageInfo(apkFile: File): PackageInfo? {
+        return runCatching {
+            val pm = appContext.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                PackageManager.GET_SIGNATURES
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, PackageManager.PackageInfoFlags.of(flags.toLong()))
+            } else {
+                pm.getPackageArchiveInfo(apkFile.absolutePath, flags)
+            }
+        }.getOrNull()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignatureDigests(info: PackageInfo): Set<String> {
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo ?: return emptySet()
+            if (signingInfo.hasMultipleSigners()) signingInfo.apkContentsSigners
+            else signingInfo.signingCertificateHistory
+        } else {
+            info.signatures
+        } ?: return emptySet()
+
+        val md = MessageDigest.getInstance("SHA-256")
+        return signatures.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { String.format(Locale.US, "%02x", it) }
+        }.toSet()
+    }
+
     fun installApk(file: File) {
         if (!file.exists() || !file.isFile) {
-            android.widget.Toast.makeText(context, "ملف التحديث غير موجود", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.update_err_file_missing),
+                Toast.LENGTH_SHORT
+            ).show()
             return
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (!context.packageManager.canRequestPackageInstalls()) {
+                if (!appContext.packageManager.canRequestPackageInstalls()) {
                     val settingsIntent = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                        data = android.net.Uri.parse("package:${context.packageName}")
+                        data = android.net.Uri.parse("package:${appContext.packageName}")
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     }
-                    context.startActivity(settingsIntent)
+                    appContext.startActivity(settingsIntent)
                     return
                 }
             }
 
             val uri = FileProvider.getUriForFile(
-                context,
-                "${context.packageName}.fileprovider",
+                appContext,
+                "${appContext.packageName}.fileprovider",
                 file
             )
 
@@ -169,9 +318,13 @@ class UpdateManager(private val context: Context) {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            appContext.startActivity(intent)
         } catch (_: Exception) {
-            android.widget.Toast.makeText(context, "تعذر فتح مثبّت التحديث", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.update_err_installer_failed),
+                Toast.LENGTH_SHORT
+            ).show()
         }
     }
 
@@ -181,9 +334,10 @@ class UpdateManager(private val context: Context) {
         // Try raw static feed first (0 GitHub API rate limits)
         try {
             val req = Request.Builder().url(feedUrl).build()
-            client.newCall(req).execute().use { res ->
-                if (res.isSuccessful && res.body != null) {
-                    val json = JSONObject(res.body!!.string())
+            executeTrustedCall(req).use { res ->
+                val body = res.body
+                if (res.isSuccessful && body != null) {
+                    val json = JSONObject(readBoundedString(body, MAX_JSON_BYTES))
                     val version = json.getString("version").removePrefix("v").trim()
                     val notes = json.optString("notes", "")
                     val assets = json.optJSONObject("assets")
@@ -218,9 +372,10 @@ class UpdateManager(private val context: Context) {
                 .header("Accept", "application/vnd.github.v3+json")
                 .build()
 
-            client.newCall(apiReq).execute().use { res ->
-                if (res.isSuccessful && res.body != null) {
-                    val json = JSONObject(res.body!!.string())
+            executeTrustedCall(apiReq).use { res ->
+                val body = res.body
+                if (res.isSuccessful && body != null) {
+                    val json = JSONObject(readBoundedString(body, MAX_JSON_BYTES))
                     val tag = json.getString("tag_name").removePrefix("v").trim()
                     val notes = json.optString("body", "")
                     val assetsArray = json.optJSONArray("assets")
@@ -257,9 +412,15 @@ class UpdateManager(private val context: Context) {
 
                     val sha256 = if (shaUrl.isNotBlank()) {
                         runCatching {
-                            client.newCall(Request.Builder().url(shaUrl).build()).execute().use { shaRes ->
-                                if (shaRes.isSuccessful) shaRes.body?.string()?.trim()?.split(Regex("\\s+"))?.firstOrNull().orEmpty()
-                                else ""
+                            executeTrustedCall(Request.Builder().url(shaUrl).build()).use { shaRes ->
+                                val shaBody = shaRes.body
+                                if (shaRes.isSuccessful && shaBody != null) {
+                                    readBoundedString(shaBody, MAX_SHA_BYTES)
+                                        .trim()
+                                        .split(Regex("\\s+"))
+                                        .firstOrNull()
+                                        .orEmpty()
+                                } else ""
                             }
                         }.getOrDefault("")
                     } else ""
@@ -291,5 +452,10 @@ class UpdateManager(private val context: Context) {
             if (c < cur) return false
         }
         return false
+    }
+
+    companion object {
+        private const val MAX_JSON_BYTES = 256 * 1024
+        private const val MAX_SHA_BYTES = 4 * 1024
     }
 }

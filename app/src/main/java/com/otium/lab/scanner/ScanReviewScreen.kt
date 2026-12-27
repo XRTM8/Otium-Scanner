@@ -2,11 +2,14 @@ package com.otium.lab.scanner
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +24,7 @@ import androidx.compose.material.icons.automirrored.rounded.RotateRight
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,7 +34,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -59,7 +66,12 @@ fun ScanReviewScreen(
     onMove: (Int, Int) -> Unit,
     onRotate: (Int) -> Unit,
     onDeskew: (Int) -> Unit = {},
-    onStampSignature: (Int, Bitmap, Float, Float, Float) -> Unit = { _, _, _, _, _ -> },
+    onSplitBook: (Int) -> Unit = {},
+    canUndoPage: (Int) -> Boolean = { false },
+    canRedoPage: (Int) -> Boolean = { false },
+    onUndoPage: (Int) -> Unit = {},
+    onRedoPage: (Int) -> Unit = {},
+    onStampSignature: (Int, Bitmap, Float, Float, Float, Float) -> Unit = { _, _, _, _, _, _ -> },
     onApplyEditBitmap: (Int, Bitmap) -> Unit = { _, _ -> },
     onEditPage: (Int) -> Unit = {},
     onDelete: (Int) -> Unit,
@@ -67,14 +79,28 @@ fun ScanReviewScreen(
     onSaveWithOptions: ((String, PdfExportQuality, PdfPageSize) -> Unit)? = null,
     onSave: (String) -> Unit = {}
 ) {
-    var showNameDialog by remember { mutableStateOf(false) }
-    var previewIndex by remember { mutableStateOf<Int?>(null) }
-    var toolsPageIndex by remember { mutableStateOf<Int?>(null) }
-    var signingPageIndex by remember { mutableStateOf<Int?>(null) }
-    var adjustingPageIndex by remember { mutableStateOf<Int?>(null) }
-    var watermarkingPageIndex by remember { mutableStateOf<Int?>(null) }
+    val context = LocalContext.current
+    var showNameDialog by rememberSaveable { mutableStateOf(false) }
+    var previewIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var toolsPageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var signingPageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var adjustingPageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var watermarkingPageIndex by rememberSaveable { mutableStateOf<Int?>(null) }
     var placingSignature by remember { mutableStateOf<Pair<Int, Bitmap>?>(null) }
     var activeBatchFilter by remember { mutableStateOf<ScanFilter?>(null) }
+
+    BackHandler {
+        when {
+            placingSignature != null -> placingSignature = null
+            signingPageIndex != null -> signingPageIndex = null
+            adjustingPageIndex != null -> adjustingPageIndex = null
+            watermarkingPageIndex != null -> watermarkingPageIndex = null
+            previewIndex != null -> previewIndex = null
+            toolsPageIndex != null -> toolsPageIndex = null
+            showNameDialog -> showNameDialog = false
+            else -> onBack()
+        }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -148,8 +174,7 @@ fun ScanReviewScreen(
                 itemsIndexed(pages, key = { _, file -> file.absolutePath }) { index, file ->
                     val thumbnail by produceState<Bitmap?>(null, file) {
                         value = withContext(Dispatchers.IO) {
-                            val options = BitmapFactory.Options().apply { inSampleSize = 6 }
-                            BitmapFactory.decodeFile(file.absolutePath, options)
+                            decodeSampledFile(file, targetWidth = 240, targetHeight = 320)
                         }
                     }
                     Surface(
@@ -240,6 +265,25 @@ fun ScanReviewScreen(
                             onDeskew(idx)
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        PageToolRow(Icons.Rounded.AutoStories, "تقسيم كتاب وإزالة الانحناء") {
+                            toolsPageIndex = null
+                            onSplitBook(idx)
+                        }
+                        if (canUndoPage(idx)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                            PageToolRow(Icons.AutoMirrored.Rounded.ArrowBack, "تراجع عن آخر تعديل") {
+                                toolsPageIndex = null
+                                onUndoPage(idx)
+                            }
+                        }
+                        if (canRedoPage(idx)) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                            PageToolRow(Icons.Rounded.Refresh, "إعادة التعديل") {
+                                toolsPageIndex = null
+                                onRedoPage(idx)
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         PageToolRow(Icons.Rounded.BrightnessMedium, stringResource(R.string.tool_adjust_page)) {
                             toolsPageIndex = null
                             adjustingPageIndex = idx
@@ -279,10 +323,10 @@ fun ScanReviewScreen(
         val file = pages[idx]
         val fullBitmap by produceState<Bitmap?>(null, file) {
             value = withContext(Dispatchers.IO) {
-                val options = BitmapFactory.Options().apply { inSampleSize = 2 }
-                BitmapFactory.decodeFile(file.absolutePath, options)
+                decodeSampledFile(file, targetWidth = 1440, targetHeight = 1920)
             }
         }
+        var containerSize by remember(file) { mutableStateOf(IntSize.Zero) }
         var scale by remember(file) { mutableFloatStateOf(1f) }
         var offsetX by remember(file) { mutableFloatStateOf(0f) }
         var offsetY by remember(file) { mutableFloatStateOf(0f) }
@@ -290,7 +334,12 @@ fun ScanReviewScreen(
             onDismissRequest = { previewIndex = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .onSizeChanged { containerSize = it }
+            ) {
                 if (fullBitmap != null) {
                     Image(
                         bitmap = fullBitmap!!.asImageBitmap(),
@@ -299,11 +348,27 @@ fun ScanReviewScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(file) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (scale > 1.05f) {
+                                            scale = 1f
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        } else {
+                                            scale = 2.5f
+                                        }
+                                    }
+                                )
+                            }
+                            .pointerInput(file, containerSize) {
                                 detectTransformGestures { _, pan, zoom, _ ->
-                                    scale = (scale * zoom).coerceIn(1f, 4f)
-                                    if (scale > 1f) {
-                                        offsetX += pan.x
-                                        offsetY += pan.y
+                                    val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                    scale = nextScale
+                                    if (nextScale > 1f) {
+                                        val maxPanX = (containerSize.width * (nextScale - 1f)) / 2f
+                                        val maxPanY = (containerSize.height * (nextScale - 1f)) / 2f
+                                        offsetX = (offsetX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                        offsetY = (offsetY + pan.y).coerceIn(-maxPanY, maxPanY)
                                     } else {
                                         offsetX = 0f
                                         offsetY = 0f
@@ -371,30 +436,56 @@ fun ScanReviewScreen(
 
     placingSignature?.let { (idx, sigBmp) ->
         val file = pages.getOrNull(idx)
-        val pageBmp by produceState<Bitmap?>(null, file) {
-            value = file?.let { f ->
-                withContext(Dispatchers.IO) {
-                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                    BitmapFactory.decodeFile(f.absolutePath, opts)
-                }
+        var pageBmp by remember(file) { mutableStateOf<Bitmap?>(null) }
+        var loadFailed by remember(file) { mutableStateOf(false) }
+        LaunchedEffect(file) {
+            if (file == null) {
+                loadFailed = true
+                return@LaunchedEffect
+            }
+            val decoded = withContext(Dispatchers.IO) {
+                decodeSampledFile(file, targetWidth = 1440, targetHeight = 1920)
+            }
+            if (decoded != null) {
+                pageBmp = decoded
+            } else {
+                loadFailed = true
             }
         }
-        if (pageBmp != null) {
+        LaunchedEffect(loadFailed) {
+            if (loadFailed) {
+                Toast.makeText(context, "تعذر تحميل الصفحة لوضع التوقيع", Toast.LENGTH_SHORT).show()
+                placingSignature = null
+            }
+        }
+        val readyBmp = pageBmp
+        if (readyBmp != null) {
             SignaturePlacementDialog(
-                pageBitmap = pageBmp!!,
+                pageBitmap = readyBmp,
                 signatureBitmap = sigBmp,
-                onConfirm = { nx, ny, nw ->
+                onConfirm = { nx, ny, nw, rot ->
                     placingSignature = null
-                    onStampSignature(idx, sigBmp, nx, ny, nw)
+                    onStampSignature(idx, sigBmp, nx, ny, nw, rot)
                 },
                 onDismiss = { placingSignature = null }
             )
+        } else if (!loadFailed) {
+            Dialog(onDismissRequest = { placingSignature = null }) {
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
         }
     }
 
     if (showNameDialog) {
         val defaultName = remember {
-            "مستند_ممسوح_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())}"
+            "مستند_ممسوح_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}"
         }
         DocumentSaveNameDialog(
             defaultTitle = defaultName,
@@ -406,6 +497,17 @@ fun ScanReviewScreen(
         )
     }
 }
+
+private fun decodeSampledFile(file: File, targetWidth: Int, targetHeight: Int): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (bounds.outWidth / (sample * 2) >= targetWidth && bounds.outHeight / (sample * 2) >= targetHeight) {
+        sample *= 2
+    }
+    BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sample })
+}.getOrNull()
 
 @Composable
 private fun PageToolRow(

@@ -1,6 +1,7 @@
 package com.otium.lab.scanner.components
 
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,12 +37,26 @@ fun PdfInfoSheet(
     pageCount: Int,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val file = remember(uri) { if (uri.scheme == "file") File(uri.path ?: "") else null }
-    val sizeLabel = remember(file) {
-        val bytes = file?.takeIf { it.exists() }?.length() ?: 0L
+    val sizeBytes = remember(uri, file) {
+        if (file != null && file.exists()) {
+            file.length()
+        } else if (uri.scheme == "content") {
+            runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (idx >= 0 && cursor.moveToFirst() && !cursor.isNull(idx)) cursor.getLong(idx) else 0L
+                } ?: 0L
+            }.getOrDefault(0L)
+        } else {
+            0L
+        }
+    }
+    val sizeLabel = remember(sizeBytes) {
         when {
-            bytes >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB", bytes / (1024.0 * 1024.0))
-            bytes > 0L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+            sizeBytes >= 1024 * 1024 -> String.format(Locale.US, "%.2f MB", sizeBytes / (1024.0 * 1024.0))
+            sizeBytes > 0L -> "${(sizeBytes / 1024L).coerceAtLeast(1L)} KB"
             else -> "—"
         }
     }

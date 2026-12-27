@@ -1,6 +1,8 @@
 package com.otium.lab.scanner
 
 import android.graphics.Bitmap
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -15,6 +17,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.otium.lab.scanner.components.*
@@ -37,8 +40,20 @@ fun CropAndFilterScreen(
     onSavePdf: (Bitmap, String) -> Unit = { _, _ -> },
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state = remember(rawImageBytes) { CropFilterState(rawImageBytes) }
+
+    BackHandler {
+        when {
+            state.showSaveDialog -> state.showSaveDialog = false
+            !state.isCropping -> {
+                state.filterCache.clear()
+                state.isCropping = true
+            }
+            else -> onCancel()
+        }
+    }
 
     LaunchedEffect(rawImageBytes) {
         val result = withContext(Dispatchers.Default) {
@@ -69,13 +84,19 @@ fun CropAndFilterScreen(
         },
         bottomBar = {
             if (state.isCropping) {
+                val isCropValid = state.cropQuad.isValid()
                 CropBottomActionBar(
                     isProcessing = state.isProcessing,
+                    isCropValid = isCropValid,
                     onAutoDetect = { state.redetect(scope) },
                     onResetFull = {
                         state.cropQuad = NormalizedQuad(Offset(0.01f, 0.01f), Offset(0.99f, 0.01f), Offset(0.99f, 0.99f), Offset(0.01f, 0.99f))
                     },
-                    onConfirmCrop = { state.confirmCrop(scope) }
+                    onConfirmCrop = {
+                        if (!state.confirmCrop(scope) && !state.isProcessing) {
+                            Toast.makeText(context, "حدود القص غير صالحة؛ وسّع المنطقة المحددة", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
             } else {
                 CropFilterBottomBar(
@@ -139,7 +160,7 @@ fun CropAndFilterScreen(
         }
 
         if (state.showSaveDialog && state.displayedBitmap != null) {
-            val defaultName = remember { "مستند_ممسوح_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.getDefault()).format(Date())}" }
+            val defaultName = remember { "مستند_ممسوح_${SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date())}" }
             DocumentSaveNameDialog(
                 defaultTitle = defaultName,
                 onConfirmWithOptions = { customName, quality, pageSize ->

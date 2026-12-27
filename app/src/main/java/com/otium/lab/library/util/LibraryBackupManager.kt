@@ -38,7 +38,19 @@ object LibraryBackupManager {
                 for (doc in docs) {
                     val file = File(doc.uri.path ?: "")
                     if (!file.exists() || !file.isFile) continue
-                    val entryFileName = if (seenNames.add(file.name)) file.name else "${System.currentTimeMillis()}_${file.name}"
+                    val baseName = file.name
+                    val stem = stripPdfExtension(baseName)
+                    val ext = if (baseName.endsWith(".pdf", ignoreCase = true)) {
+                        baseName.substring(baseName.length - 4)
+                    } else {
+                        ""
+                    }
+                    var entryFileName = baseName
+                    var suffix = 2
+                    while (!seenNames.add(entryFileName)) {
+                        entryFileName = "${stem}_$suffix$ext"
+                        suffix++
+                    }
                     zip.putNextEntry(ZipEntry("pdfs/$entryFileName"))
                     file.inputStream().use { it.copyTo(zip) }
                     zip.closeEntry()
@@ -71,7 +83,7 @@ object LibraryBackupManager {
     ): Int = withContext(Dispatchers.IO) {
         val scansDir = File(context.filesDir, "scans").apply { if (!exists()) mkdirs() }
         val scansCanonical = scansDir.canonicalPath + File.separator
-        val extractedFiles = mutableMapOf<String, File>()
+        val extractedFiles = mutableListOf<Pair<String, File>>()
         var metadataJson: String? = null
 
         context.contentResolver.openInputStream(srcUri)?.use { rawIn ->
@@ -107,8 +119,8 @@ object LibraryBackupManager {
                                 throw SecurityException("Unsafe ZIP entry: $name")
                             }
                             var suffix = 2
+                            val stem = stripPdfExtension(baseName)
                             while (destFile.exists()) {
-                                val stem = baseName.removeSuffix(".pdf")
                                 destFile = File(scansDir, "${stem}_$suffix.pdf")
                                 suffix++
                             }
@@ -128,7 +140,7 @@ object LibraryBackupManager {
                             } finally {
                                 if (!copiedOk && destFile.exists()) destFile.delete()
                             }
-                            extractedFiles[baseName] = destFile
+                            extractedFiles.add(baseName to destFile)
                         }
                     }
                     zip.closeEntry()
@@ -155,12 +167,27 @@ object LibraryBackupManager {
             val folder = meta?.optString("folder").orEmpty()
             val totalPages = meta?.optInt("totalPages", 0) ?: 0
             val isPinned = meta?.optBoolean("isPinned", false) ?: false
+            val timestamp = meta?.optLong("timestamp", 0L)?.takeIf { it > 0L }
             val uri = Uri.fromFile(file)
-            documentStore.addOrUpdateDocument(uri, title, isScanned = true, total = totalPages)
+            documentStore.addOrUpdateDocument(
+                uri = uri,
+                title = title,
+                isScanned = true,
+                total = totalPages,
+                timestamp = timestamp
+            )
             if (folder.isNotBlank()) documentStore.updateFolder(uri, folder)
             if (isPinned) documentStore.togglePinned(uri)
             restored++
         }
         restored
+    }
+
+    private fun stripPdfExtension(fileName: String): String {
+        return if (fileName.endsWith(".pdf", ignoreCase = true)) {
+            fileName.dropLast(4)
+        } else {
+            fileName
+        }
     }
 }

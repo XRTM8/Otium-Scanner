@@ -19,27 +19,32 @@ object DocumentEdgeDetector {
     private const val MAX_SIDE = 320
 
     fun detectBytes(jpegBytes: ByteArray): Detection? {
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
-        if (opts.outWidth < 80 || opts.outHeight < 80) return null
-        var sample = 1
-        while (max(opts.outWidth, opts.outHeight) / sample > MAX_SIDE * 2) sample *= 2
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, decodeOpts) ?: return null
+        if (jpegBytes.isEmpty()) return null
         return try {
-            detect(bmp)
-        } finally {
-            bmp.recycle()
+            val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, opts)
+            if (opts.outWidth < 80 || opts.outHeight < 80) return null
+            var sample = 1
+            while (max(opts.outWidth, opts.outHeight) / sample > MAX_SIDE * 2) sample *= 2
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size, decodeOpts) ?: return null
+            try {
+                detect(bmp)
+            } finally {
+                bmp.recycle()
+            }
+        } catch (_: Throwable) {
+            null
         }
     }
 
     fun detect(source: Bitmap): Detection? {
         DocumentRegionDetector.detect(source)?.let { return it }
         if (source.width < 80 || source.height < 80) return null
-        val scale = MAX_SIDE.toFloat() / max(source.width, source.height)
+        val scale = minOf(1f, MAX_SIDE.toFloat() / max(source.width, source.height))
         val width = (source.width * scale).toInt().coerceAtLeast(2)
         val height = (source.height * scale).toInt().coerceAtLeast(2)
-        val thumb = Bitmap.createScaledBitmap(source, width, height, true)
+        val thumb = if (scale < 1f) Bitmap.createScaledBitmap(source, width, height, true) else source
         val pixels = IntArray(width * height)
         thumb.getPixels(pixels, 0, width, 0, 0, width, height)
         if (thumb !== source) thumb.recycle()
@@ -56,31 +61,44 @@ object DocumentEdgeDetector {
         val cosines = DoubleArray(180) { cos(it * PI / 180.0) }
         val sines = DoubleArray(180) { sin(it * PI / 180.0) }
         var edgeCount = 0
-        fun sobelPair(ch: IntArray, i: Int): Pair<Int, Int> {
-            val gx = ch[i - width + 1] + 2 * ch[i + 1] + ch[i + width + 1] -
-                ch[i - width - 1] - 2 * ch[i - 1] - ch[i + width - 1]
-            val gy = ch[i + width - 1] + 2 * ch[i + width] + ch[i + width + 1] -
-                ch[i - width - 1] - 2 * ch[i - width] - ch[i - width + 1]
-            return gx to gy
-        }
         for (y in 2 until height - 2 step 2) for (x in 2 until width - 2 step 2) {
             val i = y * width + x
-            val (gxL, gyL) = sobelPair(gray, i)
-            val (gxR, gyR) = sobelPair(rCh, i)
-            val (gxG, gyG) = sobelPair(gCh, i)
-            val (gxB, gyB) = sobelPair(bCh, i)
+            val nw = i - width - 1
+            val n = i - width
+            val ne = i - width + 1
+            val wIdx = i - 1
+            val eIdx = i + 1
+            val sw = i + width - 1
+            val s = i + width
+            val se = i + width + 1
 
-            val magL = abs(gxL) + abs(gyL)
+            val gxL = gray[ne] + 2 * gray[eIdx] + gray[se] - gray[nw] - 2 * gray[wIdx] - gray[sw]
+            val gyL = gray[sw] + 2 * gray[s] + gray[se] - gray[nw] - 2 * gray[n] - gray[ne]
+            var bestGx = gxL
+            var bestGy = gyL
+            var bestMag = abs(gxL) + abs(gyL)
+
+            val gxR = rCh[ne] + 2 * rCh[eIdx] + rCh[se] - rCh[nw] - 2 * rCh[wIdx] - rCh[sw]
+            val gyR = rCh[sw] + 2 * rCh[s] + rCh[se] - rCh[nw] - 2 * rCh[n] - rCh[ne]
             val magR = abs(gxR) + abs(gyR)
-            val magG = abs(gxG) + abs(gyG)
-            val magB = abs(gxB) + abs(gyB)
-
-            val (bestGx, bestGy, bestMag) = when (maxOf(magL, magR, magG, magB)) {
-                magR -> Triple(gxR, gyR, magR)
-                magG -> Triple(gxG, gyG, magG)
-                magB -> Triple(gxB, gyB, magB)
-                else -> Triple(gxL, gyL, magL)
+            if (magR > bestMag) {
+                bestGx = gxR; bestGy = gyR; bestMag = magR
             }
+
+            val gxG = gCh[ne] + 2 * gCh[eIdx] + gCh[se] - gCh[nw] - 2 * gCh[wIdx] - gCh[sw]
+            val gyG = gCh[sw] + 2 * gCh[s] + gCh[se] - gCh[nw] - 2 * gCh[n] - gCh[ne]
+            val magG = abs(gxG) + abs(gyG)
+            if (magG > bestMag) {
+                bestGx = gxG; bestGy = gyG; bestMag = magG
+            }
+
+            val gxB = bCh[ne] + 2 * bCh[eIdx] + bCh[se] - bCh[nw] - 2 * bCh[wIdx] - bCh[sw]
+            val gyB = bCh[sw] + 2 * bCh[s] + bCh[se] - bCh[nw] - 2 * bCh[n] - bCh[ne]
+            val magB = abs(gxB) + abs(gyB)
+            if (magB > bestMag) {
+                bestGx = gxB; bestGy = gyB; bestMag = magB
+            }
+
             if (bestMag < 105) continue
             edgeCount++
             val angle = ((atan2(bestGy.toDouble(), bestGx.toDouble()) * 180 / PI).toInt() + 180) % 180

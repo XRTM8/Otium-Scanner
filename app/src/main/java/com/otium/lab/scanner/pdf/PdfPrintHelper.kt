@@ -19,9 +19,15 @@ import java.io.FileOutputStream
  */
 object PdfPrintHelper {
 
-    fun printPdf(context: Context, uri: Uri, jobName: String): Boolean {
+    fun printPdf(
+        context: Context,
+        uri: Uri,
+        jobName: String,
+        pageCount: Int = PrintDocumentInfo.PAGE_COUNT_UNKNOWN
+    ): Boolean {
         val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return false
         val safeName = jobName.ifBlank { "Otium Document" }
+        val resolvedPageCount = if (pageCount > 0) pageCount else PrintDocumentInfo.PAGE_COUNT_UNKNOWN
 
         val adapter = object : PrintDocumentAdapter() {
             override fun onLayout(
@@ -37,7 +43,7 @@ object PdfPrintHelper {
                 }
                 val info = PrintDocumentInfo.Builder("$safeName.pdf")
                     .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                    .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                    .setPageCount(resolvedPageCount)
                     .build()
                 callback.onLayoutFinished(info, true)
             }

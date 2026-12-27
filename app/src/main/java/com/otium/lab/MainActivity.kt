@@ -32,6 +32,10 @@ class MainActivity : ComponentActivity() {
             OtiumApp(
                 initialPdfUri = incomingPdfUri,
                 initialPdfTitle = incomingPdfTitle,
+                onPdfUriConsumed = {
+                    incomingPdfUri = null
+                    incomingPdfTitle = null
+                },
                 incomingImageUris = incomingImageUris,
                 onConsumedIncomingImages = { incomingImageUris = emptyList() },
                 launchQuickScan = launchQuickScan,
@@ -76,6 +80,7 @@ class MainActivity : ComponentActivity() {
             }
             else -> {
                 val uri = intent.data ?: return
+                if (!isPdfIntent(intent, uri)) return
                 if (uri.scheme == "content" && (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
                     runCatching {
                         contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -85,6 +90,14 @@ class MainActivity : ComponentActivity() {
                 incomingPdfUri = uri
             }
         }
+    }
+
+    private fun isPdfIntent(intent: Intent, uri: Uri): Boolean {
+        val declaredType = intent.type
+        if (declaredType.equals("application/pdf", ignoreCase = true)) return true
+        val resolvedType = runCatching { contentResolver.getType(uri) }.getOrNull()
+        if (resolvedType.equals("application/pdf", ignoreCase = true)) return true
+        return uri.lastPathSegment?.endsWith(".pdf", ignoreCase = true) == true
     }
 
     @Suppress("DEPRECATION")

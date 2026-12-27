@@ -26,6 +26,10 @@ import kotlin.math.sqrt
 object ScanFilterEngine {
 
     private const val MAX_OUTPUT_DIM = 2480
+    private const val SAUVOLA_STRIP_HEIGHT = 128
+    private val CLEAN_WHITE_LUT = FloatArray(256) { i ->
+        (i / 255f).pow(1.2f) * 255f
+    }
 
     fun estimateTargetDimensions(quad: NormalizedQuad, srcW: Int, srcH: Int): Pair<Int, Int> {
         val tlX = quad.topLeft.x * srcW
@@ -145,12 +149,14 @@ object ScanFilterEngine {
                     (a shl 24) or 0x00FFFFFF
                 } else {
                     val luma = 0.299f * nr + 0.587f * ng + 0.114f * nb
-                    // Smooth ink deepening without crushing mid-tone illustrations
-                    val contrastLuma = when {
-                        luma < 110f -> (luma * 0.85f).coerceIn(0f, 255f)
-                        luma < 185f -> (luma * 0.94f).coerceIn(0f, 255f)
-                        else -> luma
+                    // Smooth ink deepening without discontinuities or mid-tone banding
+                    val factor = when {
+                        luma <= 110f -> 0.85f
+                        luma < 185f -> 0.85f + ((luma - 110f) / 75f) * 0.09f
+                        luma < 220f -> 0.94f + ((luma - 185f) / 35f) * 0.06f
+                        else -> 1f
                     }
+                    val contrastLuma = (luma * factor).coerceIn(0f, 255f)
                     val deltaL = contrastLuma - luma
                     val sat = 1.22f
                     val fr = (contrastLuma + (nr - luma) * sat + deltaL * 0.2f).roundToInt().coerceIn(0, 255)
@@ -220,8 +226,10 @@ object ScanFilterEngine {
                     sharpened >= whiteCut -> 255
                     sharpened <= blackCut -> (sharpened * 0.55f).roundToInt().coerceIn(0, 255)
                     else -> {
-                        val t = ((sharpened - blackCut) / (whiteCut - blackCut)).coerceIn(0f, 1f)
-                        (t.pow(1.2f) * 255f).roundToInt().coerceIn(0, 255)
+                        val lutIdx = (((sharpened - blackCut) / (whiteCut - blackCut)) * 255f)
+                            .roundToInt()
+                            .coerceIn(0, 255)
+                        CLEAN_WHITE_LUT[lutIdx].roundToInt().coerceIn(0, 255)
                     }
                 }
                 val a = pixels[idx] ushr 24
@@ -250,9 +258,8 @@ object ScanFilterEngine {
             (((p shr 16) and 0xFF) * 77 + ((p shr 8) and 0xFF) * 150 + (p and 0xFF) * 29) shr 8
         }
 
-        // Illumination normalization first so severe shadow gradients don't skew local variance
+        // Illumination normalization in-place so severe shadow gradients don't skew local variance
         val (bw, bh, bg) = estimateLumaBackground(luma, w, h)
-        val norm = IntArray(total)
         for (y in 0 until h) {
             val rowOff = y * w
             val fy = (y.toFloat() / h) * (bh - 1)
@@ -268,63 +275,74 @@ object ScanFilterEngine {
                     bg[y0 * bw + x0], bg[y0 * bw + x1],
                     bg[y1 * bw + x0], bg[y1 * bw + x1], tx, ty
                 ).coerceAtLeast(24f)
-                norm[rowOff + x] = (luma[rowOff + x] * 255f / localBg).roundToInt().coerceIn(0, 255)
+                luma[rowOff + x] = (luma[rowOff + x] * 255f / localBg).roundToInt().coerceIn(0, 255)
             }
         }
 
-        // 2D Integral images (stride = w + 1)
-        val stride = w + 1
-        val sum = LongArray(stride * (h + 1))
-        val sumSq = LongArray(stride * (h + 1))
-        for (y in 1..h) {
-            var rowSum = 0L
-            var rowSq = 0L
-            val srcOff = (y - 1) * w
-            val dstOff = y * stride
-            val prevOff = (y - 1) * stride
-            for (x in 1..w) {
-                val v = norm[srcOff + x - 1].toLong()
-                rowSum += v
-                rowSq += v * v
-                sum[dstOff + x] = sum[prevOff + x] + rowSum
-                sumSq[dstOff + x] = sumSq[prevOff + x] + rowSq
-            }
-        }
-
+        // Strip-based 2D integral images (stride = w + 1) to cut peak heap by ~80%
         val radius = (min(w, h) / 40).coerceIn(10, 28)
         val k = 0.18
+        val stride = w + 1
+        val maxStripBufRows = min(h, SAUVOLA_STRIP_HEIGHT + 2 * radius) + 1
+        val sum = LongArray(stride * maxStripBufRows)
+        val sumSq = LongArray(stride * maxStripBufRows)
 
-        for (y in 0 until h) {
-            val y0 = max(0, y - radius)
-            val y1 = min(h - 1, y + radius)
-            val rowOff = y * w
-            for (x in 0 until w) {
-                val x0 = max(0, x - radius)
-                val x1 = min(w - 1, x + radius)
-                val count = ((x1 - x0 + 1) * (y1 - y0 + 1)).toDouble()
+        var stripStart = 0
+        while (stripStart < h) {
+            val stripEnd = min(h, stripStart + SAUVOLA_STRIP_HEIGHT)
+            val bufTop = max(0, stripStart - radius)
+            val bufBot = min(h, stripEnd + radius)
+            val bufRows = bufBot - bufTop
 
-                val r0 = y0 * stride
-                val r1 = (y1 + 1) * stride
-                val s = (sum[r1 + x1 + 1] - sum[r1 + x0] - sum[r0 + x1 + 1] + sum[r0 + x0]).toDouble()
-                val sq = (sumSq[r1 + x1 + 1] - sumSq[r1 + x0] - sumSq[r0 + x1 + 1] + sumSq[r0 + x0]).toDouble()
-
-                val mean = s / count
-                val variance = max(0.0, (sq / count) - mean * mean)
-                val stdDev = sqrt(variance)
-
-                // Sauvola threshold clamped to avoid turning blank paper into noise
-                val thresh = (mean * (1.0 + k * (stdDev / 128.0 - 1.0))).coerceIn(85.0, 225.0)
-                val valF = norm[rowOff + x].toDouble()
-
-                // Soft 18-level transition band for crisp anti-aliased edges
-                val v = when {
-                    valF >= thresh + 10.0 -> 255
-                    valF <= thresh - 10.0 -> 0
-                    else -> (((valF - (thresh - 10.0)) / 20.0) * 255.0).roundToInt().coerceIn(0, 255)
+            // Build integral images for rows [bufTop, bufBot)
+            for (by in 1..bufRows) {
+                var rowSum = 0L
+                var rowSq = 0L
+                val srcOff = (bufTop + by - 1) * w
+                val dstOff = by * stride
+                val prevOff = (by - 1) * stride
+                for (x in 1..w) {
+                    val v = luma[srcOff + x - 1].toLong()
+                    rowSum += v
+                    rowSq += v * v
+                    sum[dstOff + x] = sum[prevOff + x] + rowSum
+                    sumSq[dstOff + x] = sumSq[prevOff + x] + rowSq
                 }
-                val a = pixels[rowOff + x] ushr 24
-                pixels[rowOff + x] = (a shl 24) or (v shl 16) or (v shl 8) or v
             }
+
+            for (y in stripStart until stripEnd) {
+                val y0 = max(0, y - radius)
+                val y1 = min(h - 1, y + radius)
+                val r0 = (y0 - bufTop) * stride
+                val r1 = (y1 + 1 - bufTop) * stride
+                val rowOff = y * w
+                for (x in 0 until w) {
+                    val x0 = max(0, x - radius)
+                    val x1 = min(w - 1, x + radius)
+                    val count = ((x1 - x0 + 1) * (y1 - y0 + 1)).toDouble()
+
+                    val s = (sum[r1 + x1 + 1] - sum[r1 + x0] - sum[r0 + x1 + 1] + sum[r0 + x0]).toDouble()
+                    val sq = (sumSq[r1 + x1 + 1] - sumSq[r1 + x0] - sumSq[r0 + x1 + 1] + sumSq[r0 + x0]).toDouble()
+
+                    val mean = s / count
+                    val variance = max(0.0, (sq / count) - mean * mean)
+                    val stdDev = sqrt(variance)
+
+                    // Sauvola threshold clamped to avoid turning blank paper into noise
+                    val thresh = (mean * (1.0 + k * (stdDev / 128.0 - 1.0))).coerceIn(85.0, 225.0)
+                    val valF = luma[rowOff + x].toDouble()
+
+                    // Soft 18-level transition band for crisp anti-aliased edges
+                    val v = when {
+                        valF >= thresh + 10.0 -> 255
+                        valF <= thresh - 10.0 -> 0
+                        else -> (((valF - (thresh - 10.0)) / 20.0) * 255.0).roundToInt().coerceIn(0, 255)
+                    }
+                    val a = pixels[rowOff + x] ushr 24
+                    pixels[rowOff + x] = (a shl 24) or (v shl 16) or (v shl 8) or v
+                }
+            }
+            stripStart = stripEnd
         }
 
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)

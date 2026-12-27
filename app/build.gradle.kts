@@ -8,7 +8,7 @@ plugins {
 }
 
 val versionMajor = 2
-val versionMinor = 6
+val versionMinor = 7
 val versionPatch = 0
 val baseVersionCode = (versionMajor * 1_000_000) + (versionMinor * 10_000) + (versionPatch * 100)
 val appVersionName = "$versionMajor.$versionMinor.$versionPatch"
@@ -106,7 +106,7 @@ kotlin {
 // Enforce strict release signing (never allow unsigned or debug-signed release APKs)
 gradle.taskGraph.whenReady {
     val buildingReleaseApk = allTasks.any {
-        it.path == ":app:packageRelease" || it.path == ":app:assembleRelease"
+        it.path == ":app:packageRelease" || it.path == ":app:assembleRelease" || it.path == ":app:bundleRelease"
     }
     if (buildingReleaseApk) {
         val rel = android.signingConfigs.getByName("release")
@@ -138,7 +138,6 @@ androidComponents {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
 
     implementation(platform(libs.androidx.compose.bom))

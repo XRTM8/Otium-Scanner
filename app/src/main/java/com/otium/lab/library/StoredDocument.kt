@@ -11,7 +11,8 @@ data class StoredDocument(
     val totalPages: Int = 0,
     val scrollOffset: Int = 0,
     val folder: String = "",
-    val isPinned: Boolean = false
+    val isPinned: Boolean = false,
+    val fileSizeBytes: Long = -1L
 ) {
     val uri: Uri get() = Uri.parse(uriString)
 }

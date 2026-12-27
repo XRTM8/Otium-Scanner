@@ -70,7 +70,7 @@ fun DraftRecoveryBanner(
             }
             IconButton(
                 onClick = onDiscard,
-                modifier = Modifier.size(36.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,

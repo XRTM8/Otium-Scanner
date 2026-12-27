@@ -40,7 +40,6 @@ fun ScannerBottomBar(
     lastPageFile: File? = null,
     stabilityProgress: Float = 0f,
     isCapturing: Boolean,
-    primaryColor: Color,
     onOpenGallery: () -> Unit,
     onCapture: () -> Unit,
     onFinishBatch: () -> Unit,

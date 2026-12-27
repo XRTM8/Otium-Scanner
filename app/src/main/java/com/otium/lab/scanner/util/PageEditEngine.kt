@@ -49,19 +49,18 @@ object PageEditEngine {
     }
 
     fun applyRedactions(source: Bitmap, boxes: List<RedactionBox>): Bitmap {
-        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        val out = source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
         val w = out.width.toFloat()
         val h = out.height.toFloat()
         for (box in boxes) {
             paint.color = box.color
-            val rect = RectF(
-                (box.leftNorm.coerceIn(0f, 1f)) * w,
-                (box.topNorm.coerceIn(0f, 1f)) * h,
-                (box.rightNorm.coerceIn(0f, 1f)) * w,
-                (box.bottomNorm.coerceIn(0f, 1f)) * h
-            )
+            val lNorm = minOf(box.leftNorm, box.rightNorm).coerceIn(0f, 1f)
+            val rNorm = maxOf(box.leftNorm, box.rightNorm).coerceIn(0f, 1f)
+            val tNorm = minOf(box.topNorm, box.bottomNorm).coerceIn(0f, 1f)
+            val bNorm = maxOf(box.topNorm, box.bottomNorm).coerceIn(0f, 1f)
+            val rect = RectF(lNorm * w, tNorm * h, rNorm * w, bNorm * h)
             if (rect.right > rect.left && rect.bottom > rect.top) {
                 canvas.drawRect(rect, paint)
             }
@@ -77,7 +76,7 @@ object PageEditEngine {
         color: Int = Color.DKGRAY
     ): Bitmap {
         val clean = text.trim()
-        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        val out = source.copy(Bitmap.Config.ARGB_8888, true) ?: return source
         if (clean.isEmpty()) return out
 
         val canvas = Canvas(out)

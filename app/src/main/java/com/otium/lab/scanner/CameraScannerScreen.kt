@@ -50,8 +50,6 @@ import com.otium.lab.scanner.components.ScannerPermissionGate
 import com.otium.lab.scanner.components.ScannerTopBar
 import com.otium.lab.scanner.components.ScannerViewfinder
 import com.otium.lab.scanner.model.NormalizedQuad
-import com.otium.lab.scanner.util.ImageProcessingUtils
-import com.otium.lab.scanner.util.DocumentEdgeDetector
 import com.otium.lab.scanner.util.ScannerLiveAnalyzer
 import com.otium.lab.scanner.util.captureScannerPhoto
 import com.otium.lab.scanner.util.installScannerTapToFocus
@@ -60,6 +58,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
@@ -101,9 +100,12 @@ fun CameraScannerScreen(
     }
 
     if (!hasCameraPermission) {
-        ScannerPermissionGate(primaryColor = primaryColor, onRequestPermission = {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        })
+        ScannerPermissionGate(
+            onRequestPermission = {
+                permissionLauncher.launch(Manifest.permission.CAMERA)
+            },
+            onClose = onClose
+        )
         return
     }
 
@@ -131,16 +133,22 @@ fun CameraScannerScreen(
     var missFrames by remember { mutableIntStateOf(0) }
     var outlierFrames by remember { mutableIntStateOf(0) }
     var analysisSize by remember { mutableStateOf(Pair(1, 1)) }
-    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val isAnalyzerActive = remember { AtomicBoolean(true) }
+    var analysisExecutor by remember { mutableStateOf<ExecutorService?>(null) }
+    val isAnalyzerActive = remember { AtomicBoolean(false) }
 
-    BackHandler(enabled = idCardModeEnabled && idCardFrontBytes != null) {
-        idCardFrontBytes = null
+    BackHandler {
+        when {
+            showExposure -> showExposure = false
+            idCardModeEnabled && idCardFrontBytes != null -> idCardFrontBytes = null
+            idCardModeEnabled -> idCardModeEnabled = false
+            quickBatchEnabled -> quickBatchEnabled = false
+            else -> onClose()
+        }
     }
 
-    fun triggerCapture() {
-        val capture = imageCapture ?: return
-        if (isCapturing) return
+    fun triggerCapture(): Boolean {
+        val capture = imageCapture ?: return false
+        if (isCapturing) return false
         isCapturing = true
         stabilityProgress = 0f
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -163,6 +171,7 @@ fun CameraScannerScreen(
                 }
             }
         }
+        return true
     }
 
     var lastHandledVolumeTick by remember { mutableIntStateOf(volumeShutterTick) }
@@ -180,8 +189,23 @@ fun CameraScannerScreen(
         }
     }
 
-    LaunchedEffect(hasCameraPermission, lifecycleOwner) {
-        if (!hasCameraPermission) return@LaunchedEffect
+    DisposableEffect(lifecycleOwner) {
+        val executor = Executors.newSingleThreadExecutor()
+        analysisExecutor = executor
+        isAnalyzerActive.set(true)
+        onDispose {
+            isAnalyzerActive.set(false)
+            try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+            executor.shutdown()
+            if (analysisExecutor === executor) {
+                analysisExecutor = null
+            }
+        }
+    }
+
+    LaunchedEffect(hasCameraPermission, lifecycleOwner, analysisExecutor) {
+        val executor = analysisExecutor ?: return@LaunchedEffect
+        if (!hasCameraPermission || executor.isShutdown) return@LaunchedEffect
         try {
             while (previewView.width == 0 || previewView.height == 0) withFrameNanos { }
             val provider = withContext(Dispatchers.IO) { ProcessCameraProvider.getInstance(context).get() }
@@ -193,13 +217,31 @@ fun CameraScannerScreen(
             val analysis = ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .build()
-            analysis.setAnalyzer(analysisExecutor, ScannerLiveAnalyzer { result, size, sharp, lowLight ->
+            var lastEmittedSize: Pair<Int, Int>? = null
+            var lastEmittedSharp: Boolean? = null
+            var lastEmittedLowLight: Boolean? = null
+            var lastEmittedHasQuad: Boolean? = null
+            analysis.setAnalyzer(executor, ScannerLiveAnalyzer { result, size, sharp, lowLight ->
                 if (!isAnalyzerActive.get()) return@ScannerLiveAnalyzer
+                val hasQuad = result?.quad != null
+                if (
+                    !hasQuad &&
+                    lastEmittedHasQuad == false &&
+                    lastEmittedSize == size &&
+                    lastEmittedSharp == sharp &&
+                    lastEmittedLowLight == lowLight
+                ) {
+                    return@ScannerLiveAnalyzer
+                }
+                lastEmittedSize = size
+                lastEmittedSharp = sharp
+                lastEmittedLowLight = lowLight
+                lastEmittedHasQuad = hasQuad
                 scope.launch(Dispatchers.Main) {
                     if (!isAnalyzerActive.get()) return@launch
-                    analysisSize = size
-                    isFrameSharp = sharp
-                    isLowLight = lowLight
+                    if (analysisSize != size) analysisSize = size
+                    if (isFrameSharp != sharp) isFrameSharp = sharp
+                    if (isLowLight != lowLight) isLowLight = lowLight
                     val nextQuad = result?.quad
                     if (nextQuad == null) {
                         missFrames++
@@ -229,8 +271,9 @@ fun CameraScannerScreen(
                                 stabilityProgress = nextProgress
                                 val now = System.currentTimeMillis()
                                 if (nextProgress >= 1f && now - lastAutoCaptureTime > 2500L) {
-                                    lastAutoCaptureTime = now
-                                    triggerCapture()
+                                    if (triggerCapture()) {
+                                        lastAutoCaptureTime = now
+                                    }
                                 }
                             }
                         } else {
@@ -251,15 +294,6 @@ fun CameraScannerScreen(
         } catch (t: Throwable) {
             Log.e("CameraScanner", "Failed to bind camera lifecycle", t)
             Toast.makeText(context, "تعذر تشغيل الكاميرا: ${t.localizedMessage ?: ""}", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    DisposableEffect(lifecycleOwner) {
-        isAnalyzerActive.set(true)
-        onDispose {
-            isAnalyzerActive.set(false)
-            try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
-            analysisExecutor.shutdown()
         }
     }
 
@@ -344,7 +378,6 @@ fun CameraScannerScreen(
                 showGrid = showGrid,
                 showExposure = showExposure,
                 autoCaptureEnabled = autoCaptureEnabled,
-                primaryColor = primaryColor,
                 statusText = liveStatus,
                 onClose = onClose,
                 onToggleFlash = {
@@ -396,19 +429,16 @@ fun CameraScannerScreen(
                     CaptureModeChip(
                         label = stringResource(R.string.cam_mode_doc),
                         selected = !quickBatchEnabled && !idCardModeEnabled,
-                        primaryColor = primaryColor,
                         onClick = { quickBatchEnabled = false; idCardModeEnabled = false; idCardFrontBytes = null }
                     )
                     CaptureModeChip(
                         label = stringResource(R.string.cam_mode_batch),
                         selected = quickBatchEnabled && !idCardModeEnabled,
-                        primaryColor = primaryColor,
                         onClick = { quickBatchEnabled = true; idCardModeEnabled = false; idCardFrontBytes = null }
                     )
                     CaptureModeChip(
                         label = stringResource(R.string.cam_mode_id),
                         selected = idCardModeEnabled,
-                        primaryColor = primaryColor,
                         onClick = { idCardModeEnabled = true; quickBatchEnabled = false; idCardFrontBytes = null }
                     )
                 }
@@ -419,7 +449,6 @@ fun CameraScannerScreen(
                 lastPageFile = lastPageFile,
                 stabilityProgress = if (autoCaptureEnabled) stabilityProgress else 0f,
                 isCapturing = isCapturing,
-                primaryColor = primaryColor,
                 onOpenGallery = { galleryLauncher.launch("image/*") },
                 onCapture = { triggerCapture() },
                 onFinishBatch = onFinishBatch
@@ -432,7 +461,6 @@ fun CameraScannerScreen(
 private fun CaptureModeChip(
     label: String,
     selected: Boolean,
-    primaryColor: Color,
     onClick: () -> Unit
 ) {
     Box(

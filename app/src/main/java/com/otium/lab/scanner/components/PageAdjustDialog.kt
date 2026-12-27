@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.otium.lab.R
 import com.otium.lab.scanner.util.PageEditEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -30,8 +31,10 @@ fun PageAdjustDialog(
     onApply: (Bitmap) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var brightness by remember { mutableFloatStateOf(0f) }
     var contrast by remember { mutableFloatStateOf(1f) }
+    var isApplying by remember { mutableStateOf(false) }
 
     val basePreview by produceState<Bitmap?>(null, pageFile) {
         value = withContext(Dispatchers.IO) {
@@ -53,14 +56,12 @@ fun PageAdjustDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            adjustedPreview?.takeIf { !it.isRecycled }?.recycle()
             adjustedPreview = null
-            basePreview?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isApplying) onDismiss() },
         shape = RoundedCornerShape(20.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
@@ -112,23 +113,33 @@ fun PageAdjustDialog(
         },
         confirmButton = {
             Button(
-                enabled = basePreview != null,
+                enabled = basePreview != null && !isApplying,
                 onClick = {
-                    val full = BitmapFactory.decodeFile(pageFile.absolutePath)
-                    if (full != null) {
-                        val result = PageEditEngine.applyBrightnessContrast(full, brightness, contrast)
-                        full.recycle()
-                        onApply(result)
-                    } else {
-                        onDismiss()
+                    isApplying = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.Default) {
+                            val full = runCatching { BitmapFactory.decodeFile(pageFile.absolutePath) }.getOrNull()
+                                ?: return@withContext null
+                            try {
+                                PageEditEngine.applyBrightnessContrast(full, brightness, contrast)
+                            } finally {
+                                if (!full.isRecycled) full.recycle()
+                            }
+                        }
+                        isApplying = false
+                        if (result != null) onApply(result) else onDismiss()
                     }
                 }
             ) {
-                Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+                if (isApplying) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isApplying) {
                 Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

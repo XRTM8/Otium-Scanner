@@ -19,14 +19,20 @@ class SafePdfHandle(
     private var closed = false
     val pageCount: Int = renderer.pageCount
 
-    suspend fun renderPage(index: Int, targetWidth: Int = 1080): Bitmap? = mutex.withLock {
+    suspend fun renderPage(
+        index: Int,
+        targetWidth: Int = 1080,
+        maxHeight: Int = 2400
+    ): Bitmap? = mutex.withLock {
         if (closed || index !in 0 until pageCount) return@withLock null
         val page = renderer.openPage(index)
         try {
-            val h = (targetWidth * (page.height.toFloat() / page.width.coerceAtLeast(1)))
-                .toInt()
-                .coerceAtLeast(100)
-            Bitmap.createBitmap(targetWidth, h, Bitmap.Config.ARGB_8888).apply {
+            val pw = page.width.coerceAtLeast(1).toFloat()
+            val ph = page.height.coerceAtLeast(1).toFloat()
+            val scale = minOf(targetWidth.toFloat() / pw, maxHeight.toFloat() / ph)
+            val w = (pw * scale).toInt().coerceAtLeast(1)
+            val h = (ph * scale).toInt().coerceAtLeast(1)
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(AndroidColor.WHITE)
                 page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
             }

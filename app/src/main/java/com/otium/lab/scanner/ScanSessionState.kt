@@ -7,13 +7,17 @@ import android.util.Log
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.otium.lab.R
 import com.otium.lab.library.DocumentStore
+import com.otium.lab.scanner.model.PageEditOp
+import com.otium.lab.scanner.model.PageEditStack
 import com.otium.lab.scanner.model.ScanFilter
 import com.otium.lab.scanner.store.ScanDraftStorage
 import com.otium.lab.scanner.store.ScanPreferences
+import com.otium.lab.scanner.util.BookSplitProcessor
 import com.otium.lab.scanner.util.ImageProcessingUtils
 import com.otium.lab.scanner.util.ScanPageProcessor
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +59,17 @@ class ScanSessionState(
 
     private var sessionGeneration = 0
     private val rawOriginals = mutableMapOf<String, File>()
+    private val editStacks = mutableStateMapOf<String, PageEditStack>()
+
+    fun canUndoPage(index: Int): Boolean {
+        val file = accumulatedPageFiles.getOrNull(index) ?: return false
+        return editStacks[file.absolutePath]?.canUndo == true
+    }
+
+    fun canRedoPage(index: Int): Boolean {
+        val file = accumulatedPageFiles.getOrNull(index) ?: return false
+        return editStacks[file.absolutePath]?.canRedo == true
+    }
 
     init {
         checkForRecoverableDraft()
@@ -65,9 +80,17 @@ class ScanSessionState(
             val snapshot = draftStorage.loadManifest()
             withContext(Dispatchers.Main) {
                 if (snapshot != null && accumulatedPageFiles.isEmpty()) {
+                    val activePaths = buildSet {
+                        snapshot.pages.forEach { add(it.absolutePath) }
+                        snapshot.rawOriginals.values.forEach { add(it.absolutePath) }
+                    }
+                    draftStorage.purgeOrphanFiles(activePaths)
                     hasRecoverableDraft = true
                     recoverableDraftCount = snapshot.pages.size
                 } else {
+                    if (snapshot == null && accumulatedPageFiles.isEmpty()) {
+                        draftStorage.purgeOrphanFiles(emptySet())
+                    }
                     hasRecoverableDraft = false
                     recoverableDraftCount = 0
                 }
@@ -83,7 +106,9 @@ class ScanSessionState(
                 sessionGeneration++
                 accumulatedPageFiles.clear()
                 rawOriginals.clear()
+                editStacks.clear()
                 rawOriginals.putAll(snapshot.rawOriginals)
+                editStacks.putAll(snapshot.editStacks)
                 accumulatedPageFiles.addAll(snapshot.pages)
                 hasRecoverableDraft = false
                 recoverableDraftCount = 0
@@ -113,8 +138,9 @@ class ScanSessionState(
     private fun persistDraftAsync() {
         val pagesSnapshot = accumulatedPageFiles.toList()
         val rawsSnapshot = rawOriginals.toMap()
+        val stacksSnapshot = editStacks.toMap()
         scope.launch(Dispatchers.IO) {
-            draftStorage.saveManifest(pagesSnapshot, rawsSnapshot)
+            draftStorage.saveManifest(pagesSnapshot, rawsSnapshot, stacksSnapshot)
         }
     }
 
@@ -128,6 +154,7 @@ class ScanSessionState(
         val rawSnapshot = rawOriginals.values.toList()
         accumulatedPageFiles.clear()
         rawOriginals.clear()
+        editStacks.clear()
         capturedImageBytes = null
         editingPageIndex = null
         isReviewingBatch = false
@@ -135,18 +162,58 @@ class ScanSessionState(
         recoverableDraftCount = 0
         scope.launch(Dispatchers.IO) {
             draftStorage.clearFiles(snapshot, rawSnapshot)
+            draftStorage.purgeOrphanFiles(emptySet())
         }
     }
 
-    private fun replacePageFile(index: Int, nextFile: File) {
+    private fun replacePageFile(index: Int, nextFile: File, updatedStack: PageEditStack? = null) {
         if (index !in accumulatedPageFiles.indices) return
         val oldFile = accumulatedPageFiles[index]
         rawOriginals.remove(oldFile.absolutePath)?.let { raw ->
             rawOriginals[nextFile.absolutePath] = raw
         }
-        oldFile.delete()
+        val oldStack = editStacks.remove(oldFile.absolutePath)
+        val stackToKeep = updatedStack ?: oldStack
+        if (stackToKeep != null && (stackToKeep.canUndo || stackToKeep.canRedo)) {
+            editStacks[nextFile.absolutePath] = stackToKeep
+        }
         accumulatedPageFiles[index] = nextFile
         persistDraftAsync()
+        scope.launch(Dispatchers.IO) {
+            runCatching { oldFile.delete() }
+        }
+    }
+
+    private fun ensureRawBaseline(pageFile: File): File? {
+        val existing = rawOriginals[pageFile.absolutePath]
+        if (existing != null && existing.exists()) return existing
+        return runCatching {
+            val copy = draftStorage.writePageFile(pageFile.readBytes(), "raw")
+            copy
+        }.getOrNull()
+    }
+
+    private fun replayEditOps(rawBytes: ByteArray, ops: List<PageEditOp>): ByteArray {
+        var current = rawBytes
+        for (op in ops) {
+            current = when (op) {
+                is PageEditOp.Rotate -> {
+                    var bytes = current
+                    val steps = (((op.degrees % 360) + 360) % 360) / 90
+                    repeat(steps) {
+                        bytes = ImageProcessingUtils.rotateJpegBytes90Cw(bytes) ?: bytes
+                    }
+                    bytes
+                }
+                is PageEditOp.Deskew -> ImageProcessingUtils.deskewBytes(current)
+                is PageEditOp.Filter -> {
+                    val filter = ScanFilter.entries.firstOrNull { it.name == op.filterName } ?: ScanFilter.ORIGINAL
+                    ScanPageProcessor.processRawPageBytes(current, filter, detectEdges = false)
+                }
+                else -> current
+            }
+        }
+        return current
     }
 
     fun addPageAndContinue(bitmap: Bitmap) {
@@ -285,16 +352,27 @@ class ScanSessionState(
         if (isExportingPdf || isStagingPage) return
         isExportingPdf = true
         scope.launch {
+            var tempFile: File? = null
+            var addedToBatch = false
             try {
-                val tempFile = withContext(Dispatchers.IO) {
+                val created = withContext(Dispatchers.IO) {
                     val jpegBytes = ScanPageProcessor.compressBitmapToJpeg(bitmap)
                     draftStorage.writePageFile(jpegBytes)
                 }
-                accumulatedPageFiles.add(tempFile)
-                capturedImageBytes = null
+                tempFile = created
+                accumulatedPageFiles.add(created)
+                addedToBatch = true
                 exportAccumulatedInternal(title, quality, pageSize, onExported)
+                capturedImageBytes = null
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to export scanned PDF", t)
+                if (addedToBatch && tempFile != null) {
+                    accumulatedPageFiles.remove(tempFile)
+                }
+                val toDelete = tempFile
+                if (toDelete != null) {
+                    scope.launch(Dispatchers.IO) { runCatching { toDelete.delete() } }
+                }
                 isExportingPdf = false
                 emitMessage(context.getString(R.string.scan_err_create_pdf, t.localizedMessage ?: ""), isLong = true)
             }
@@ -302,6 +380,7 @@ class ScanSessionState(
     }
 
     fun quickProcessAndStagePage(rawBytes: ByteArray, defaultFilter: ScanFilter = scanPreferences.defaultFilter) {
+        if (isStagingPage || isExportingPdf) return
         val generation = sessionGeneration
         isStagingPage = true
         scope.launch {
@@ -427,16 +506,32 @@ class ScanSessionState(
     fun rotatePage(index: Int) {
         if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
         val file = accumulatedPageFiles[index]
+        val generation = sessionGeneration
+        val currentStack = editStacks[file.absolutePath] ?: PageEditStack()
+        val hasRaw = rawOriginals[file.absolutePath]?.exists() == true
         isStagingPage = true
         scope.launch {
             try {
-                val rotatedFile = withContext(Dispatchers.IO) {
+                val result = withContext(Dispatchers.IO) {
+                    val baselineRaw = if (!hasRaw) ensureRawBaseline(file) else null
                     val raw = file.readBytes()
                     val rotatedBytes = ImageProcessingUtils.rotateJpegBytes90Cw(raw) ?: return@withContext null
-                    draftStorage.writePageFile(rotatedBytes)
+                    val nextFile = draftStorage.writePageFile(rotatedBytes)
+                    nextFile to baselineRaw
                 }
-                if (rotatedFile != null && index in accumulatedPageFiles.indices) {
-                    replacePageFile(index, rotatedFile)
+                if (result != null) {
+                    val (rotatedFile, baselineRaw) = result
+                    if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                        if (baselineRaw != null) {
+                            rawOriginals[file.absolutePath] = baselineRaw
+                        }
+                        replacePageFile(index, rotatedFile, currentStack.push(PageEditOp.Rotate(90)))
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            runCatching { rotatedFile.delete() }
+                            runCatching { baselineRaw?.delete() }
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to rotate page", t)
@@ -450,21 +545,156 @@ class ScanSessionState(
     fun deskewPage(index: Int) {
         if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
         val file = accumulatedPageFiles[index]
+        val generation = sessionGeneration
+        val currentStack = editStacks[file.absolutePath] ?: PageEditStack()
+        val hasRaw = rawOriginals[file.absolutePath]?.exists() == true
         isStagingPage = true
         scope.launch {
             try {
-                val updatedFile = withContext(Dispatchers.Default) {
+                val (updatedFile, baselineRaw) = withContext(Dispatchers.Default) {
+                    val rawBaseline = if (!hasRaw) withContext(Dispatchers.IO) { ensureRawBaseline(file) } else null
                     val raw = file.readBytes()
                     val processed = ImageProcessingUtils.deskewBytes(raw)
-                    withContext(Dispatchers.IO) { draftStorage.writePageFile(processed) }
+                    val outFile = withContext(Dispatchers.IO) { draftStorage.writePageFile(processed) }
+                    outFile to rawBaseline
                 }
-                if (index in accumulatedPageFiles.indices) {
-                    replacePageFile(index, updatedFile)
+                if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                    if (baselineRaw != null) {
+                        rawOriginals[file.absolutePath] = baselineRaw
+                    }
+                    replacePageFile(index, updatedFile, currentStack.push(PageEditOp.Deskew))
+                    emitMessage(context.getString(R.string.scan_msg_deskew_done))
+                } else {
+                    withContext(Dispatchers.IO) {
+                        runCatching { updatedFile.delete() }
+                        runCatching { baselineRaw?.delete() }
+                    }
                 }
-                emitMessage(context.getString(R.string.scan_msg_deskew_done))
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to deskew page", t)
                 emitMessage(context.getString(R.string.scan_err_deskew_failed))
+            } finally {
+                isStagingPage = false
+            }
+        }
+    }
+
+    fun undoPageEdit(index: Int) {
+        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
+        val file = accumulatedPageFiles[index]
+        val stack = editStacks[file.absolutePath] ?: return
+        val nextStack = stack.undo() ?: return
+        val rawFile = rawOriginals[file.absolutePath]?.takeIf { it.exists() } ?: return
+        val generation = sessionGeneration
+        isStagingPage = true
+        scope.launch {
+            try {
+                val rebuiltFile = withContext(Dispatchers.Default) {
+                    val rebuiltBytes = replayEditOps(rawFile.readBytes(), nextStack.undoOps)
+                    withContext(Dispatchers.IO) { draftStorage.writePageFile(rebuiltBytes, "page") }
+                }
+                if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                    replacePageFile(index, rebuiltFile, nextStack)
+                } else {
+                    withContext(Dispatchers.IO) { runCatching { rebuiltFile.delete() } }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to undo page edit", t)
+                emitMessage(context.getString(R.string.scan_err_process_page))
+            } finally {
+                isStagingPage = false
+            }
+        }
+    }
+
+    fun redoPageEdit(index: Int) {
+        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
+        val file = accumulatedPageFiles[index]
+        val stack = editStacks[file.absolutePath] ?: return
+        val nextStack = stack.redo() ?: return
+        val rawFile = rawOriginals[file.absolutePath]?.takeIf { it.exists() } ?: return
+        val generation = sessionGeneration
+        isStagingPage = true
+        scope.launch {
+            try {
+                val rebuiltFile = withContext(Dispatchers.Default) {
+                    val rebuiltBytes = replayEditOps(rawFile.readBytes(), nextStack.undoOps)
+                    withContext(Dispatchers.IO) { draftStorage.writePageFile(rebuiltBytes, "page") }
+                }
+                if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                    replacePageFile(index, rebuiltFile, nextStack)
+                } else {
+                    withContext(Dispatchers.IO) { runCatching { rebuiltFile.delete() } }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to redo page edit", t)
+                emitMessage(context.getString(R.string.scan_err_process_page))
+            } finally {
+                isStagingPage = false
+            }
+        }
+    }
+
+    fun splitBookPage(index: Int, applyDewarp: Boolean = true) {
+        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
+        val file = accumulatedPageFiles[index]
+        val generation = sessionGeneration
+        isStagingPage = true
+        scope.launch {
+            try {
+                val pair = withContext(Dispatchers.Default) {
+                    val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+                    var sample = 1
+                    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2600) sample *= 2
+                    val opts = android.graphics.BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val src = android.graphics.BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@withContext null
+                    try {
+                        val split = BookSplitProcessor.splitBookSpread(src, applyDewarp = applyDewarp)
+                        try {
+                            val leftBytes = ScanPageProcessor.compressBitmapToJpeg(split.leftPage)
+                            val rightBytes = ScanPageProcessor.compressBitmapToJpeg(split.rightPage)
+                            withContext(Dispatchers.IO) {
+                                val leftFile = draftStorage.writePageFile(leftBytes, "bookL")
+                                val rightFile = draftStorage.writePageFile(rightBytes, "bookR")
+                                leftFile to rightFile
+                            }
+                        } finally {
+                            split.leftPage.recycle()
+                            split.rightPage.recycle()
+                        }
+                    } finally {
+                        src.recycle()
+                    }
+                }
+                if (pair != null) {
+                    val (leftFile, rightFile) = pair
+                    if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                        val oldFile = accumulatedPageFiles[index]
+                        val oldRaw = rawOriginals.remove(oldFile.absolutePath)
+                        editStacks.remove(oldFile.absolutePath)
+                        accumulatedPageFiles[index] = leftFile
+                        accumulatedPageFiles.add(index + 1, rightFile)
+                        persistDraftAsync()
+                        withContext(Dispatchers.IO) {
+                            runCatching { oldFile.delete() }
+                            runCatching { oldRaw?.delete() }
+                        }
+                        emitMessage("تم تقسيم صفحة الكتاب إلى صفحتين")
+                    } else {
+                        withContext(Dispatchers.IO) {
+                            runCatching { leftFile.delete() }
+                            runCatching { rightFile.delete() }
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to split book page", t)
+                emitMessage("تعذر تقسيم صفحة الكتاب")
             } finally {
                 isStagingPage = false
             }
@@ -476,21 +706,27 @@ class ScanSessionState(
         signatureBitmap: Bitmap,
         normX: Float = 0.64f,
         normY: Float = 0.80f,
-        normW: Float = 0.28f
+        normW: Float = 0.28f,
+        rotationDeg: Float = 0f
     ) {
         if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
         val file = accumulatedPageFiles[index]
+        val generation = sessionGeneration
         isStagingPage = true
         scope.launch {
             try {
                 val updatedFile = withContext(Dispatchers.Default) {
-                    val bytes = ScanPageProcessor.stampSignature(file.absolutePath, signatureBitmap, normX, normY, normW)
+                    val bytes = ScanPageProcessor.stampSignature(file.absolutePath, signatureBitmap, normX, normY, normW, rotationDeg)
                         ?: return@withContext null
                     withContext(Dispatchers.IO) { draftStorage.writePageFile(bytes) }
                 }
-                if (updatedFile != null && index in accumulatedPageFiles.indices) {
-                    replacePageFile(index, updatedFile)
-                    emitMessage(context.getString(R.string.scan_msg_signature_added))
+                if (updatedFile != null) {
+                    if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
+                        replacePageFile(index, updatedFile)
+                        emitMessage(context.getString(R.string.scan_msg_signature_added))
+                    } else {
+                        withContext(Dispatchers.IO) { runCatching { updatedFile.delete() } }
+                    }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to stamp signature", t)
@@ -502,22 +738,19 @@ class ScanSessionState(
     }
 
     fun updatePageWithBitmap(index: Int, bitmap: Bitmap) {
-        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) {
-            if (!bitmap.isRecycled) bitmap.recycle()
-            return
-        }
+        if (index !in accumulatedPageFiles.indices || isStagingPage || isExportingPdf) return
+        val generation = sessionGeneration
         isStagingPage = true
         scope.launch {
             try {
                 val updatedFile = withContext(Dispatchers.Default) {
                     val bytes = ScanPageProcessor.compressBitmapToJpeg(bitmap)
-                    if (!bitmap.isRecycled) bitmap.recycle()
                     withContext(Dispatchers.IO) { draftStorage.writePageFile(bytes) }
                 }
-                if (index in accumulatedPageFiles.indices) {
+                if (generation == sessionGeneration && index in accumulatedPageFiles.indices) {
                     replacePageFile(index, updatedFile)
                 } else {
-                    updatedFile.delete()
+                    withContext(Dispatchers.IO) { runCatching { updatedFile.delete() } }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to update edited page", t)
@@ -568,7 +801,6 @@ class ScanSessionState(
     ) {
         val filesSnapshot = accumulatedPageFiles.toList()
         val rawSnapshot = rawOriginals.values.toList()
-        rawOriginals.clear()
         val (file, uri) = withContext(Dispatchers.IO) {
             val exported = PdfExporter.exportImageFilesToPdf(
                 context = context,
@@ -587,6 +819,7 @@ class ScanSessionState(
             draftStorage.clearFiles(filesSnapshot, rawSnapshot)
             exported to fileUri
         }
+        rawOriginals.clear()
         accumulatedPageFiles.clear()
         hasRecoverableDraft = false
         recoverableDraftCount = 0

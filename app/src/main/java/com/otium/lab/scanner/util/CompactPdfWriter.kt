@@ -1,5 +1,6 @@
 package com.otium.lab.scanner.util
 
+import com.otium.lab.scanner.ocr.OcrWord
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -23,7 +24,8 @@ object CompactPdfWriter {
         val drawYPt: Float,
         val drawWidthPt: Float,
         val drawHeightPt: Float,
-        val isGrayscale: Boolean = false
+        val isGrayscale: Boolean = false,
+        val ocrWords: List<OcrWord> = emptyList()
     )
 
     /**
@@ -49,8 +51,8 @@ object CompactPdfWriter {
             val segLen = ((bytes[offset].toInt() and 0xFF) shl 8) or (bytes[offset + 1].toInt() and 0xFF)
             if (segLen < 2 || offset + segLen > bytes.size) return null
 
-            // SOF0..SOF3, SOF5..SOF7, SOF9..SOF11, SOF13..SOF15
-            if (marker in 0xC0..0xCF && marker != 0xC4 && marker != 0xC8 && marker != 0xCC) {
+            // SOF0 (baseline), SOF1 (extended sequential), SOF2 (progressive) only for PDF 1.4 /DCTDecode
+            if (marker in 0xC0..0xC2) {
                 if (segLen < 8) return null
                 val height = ((bytes[offset + 3].toInt() and 0xFF) shl 8) or (bytes[offset + 4].toInt() and 0xFF)
                 val width = ((bytes[offset + 5].toInt() and 0xFF) shl 8) or (bytes[offset + 6].toInt() and 0xFF)
@@ -103,13 +105,16 @@ object CompactPdfWriter {
         writeAscii("%PDF-1.4\n")
         out.write(byteArrayOf('%'.code.toByte(), 0xE2.toByte(), 0xE3.toByte(), 0xCF.toByte(), 0xD3.toByte(), '\n'.code.toByte()))
 
+        val hasOcrText = pages.any { it.ocrWords.isNotEmpty() }
+        val basePageObjId = if (hasOcrText) 5 else 4
+
         // Reserve object numbers:
-        // 1: Catalog, 2: Pages, 3: Info
+        // 1: Catalog, 2: Pages, 3: Info, [4: Font if hasOcrText]
         // For each page i in 0 until N:
-        //   imgObj = 4 + i * 3
-        //   contentObj = 5 + i * 3
-        //   pageObj = 6 + i * 3
-        val pageObjIds = pages.indices.map { 6 + it * 3 }
+        //   imgObj = basePageObjId + i * 3
+        //   contentObj = basePageObjId + 1 + i * 3
+        //   pageObj = basePageObjId + 2 + i * 3
+        val pageObjIds = pages.indices.map { basePageObjId + 2 + it * 3 }
 
         // 1: Catalog
         beginObject()
@@ -125,13 +130,26 @@ object CompactPdfWriter {
         // 3: Info metadata
         beginObject()
         val safeTitle = encodePdfString(title?.takeIf { it.isNotBlank() } ?: "Otium Scan")
-        writeAscii("<< /Title $safeTitle /Creator (Otium Scanner) /Producer (Otium CompactPdfWriter) >>")
+        val dateStr = java.text.SimpleDateFormat("yyyyMMddHHmmss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        writeAscii("<< /Title $safeTitle /Creator (Otium Scanner) /Producer (Otium CompactPdfWriter) /CreationDate (D:$dateStr) >>")
         endObject()
+
+        // Optional 4: Base Font (only emitted when any page carries OCR text)
+        val fontObjId = if (hasOcrText) {
+            beginObject().also {
+                writeAscii("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+                endObject()
+            }
+        } else {
+            -1
+        }
 
         // Page objects (image XObject + content stream + page dictionary)
         pages.forEachIndexed { idx, page ->
-            val imgId = 4 + idx * 3
-            val contentId = 5 + idx * 3
+            val imgId = basePageObjId + idx * 3
+            val contentId = basePageObjId + 1 + idx * 3
             val colorSpace = if (page.isGrayscale) "/DeviceGray" else "/DeviceRGB"
 
             // Image XObject (direct DCTDecode JPEG stream)
@@ -146,11 +164,28 @@ object CompactPdfWriter {
             writeAscii("\nendstream")
             endObject()
 
-            // Page content stream: draw image in bottom-left PDF coordinates
-            val content = "q\n" +
-                "${fmt(page.drawWidthPt)} 0 0 ${fmt(page.drawHeightPt)} ${fmt(page.drawXPt)} ${fmt(page.drawYPt)} cm\n" +
-                "/Im0 Do\n" +
-                "Q\n"
+            // Page content stream: draw image + optional invisible searchable OCR text layer (/Tr 3)
+            val content = buildString {
+                append("q\n")
+                append("${fmt(page.drawWidthPt)} 0 0 ${fmt(page.drawHeightPt)} ${fmt(page.drawXPt)} ${fmt(page.drawYPt)} cm\n")
+                append("/Im0 Do\n")
+                append("Q\n")
+                if (page.ocrWords.isNotEmpty()) {
+                    append("BT\n3 Tr\n")
+                    for (word in page.ocrWords) {
+                        val cleaned = word.text.trim()
+                        if (cleaned.isEmpty()) continue
+                        val x = page.drawXPt + word.left.coerceIn(0f, 1f) * page.drawWidthPt
+                        val boxH = ((word.bottom - word.top).coerceIn(0.008f, 1f) * page.drawHeightPt)
+                        val y = page.drawYPt + (1f - word.bottom.coerceIn(0f, 1f)) * page.drawHeightPt
+                        val fontSize = boxH.coerceIn(4f, 72f)
+                        append("/F1 ${fmt(fontSize)} Tf\n")
+                        append("1 0 0 1 ${fmt(x)} ${fmt(y)} Tm\n")
+                        append("${encodePdfString(cleaned)} Tj\n")
+                    }
+                    append("ET\n")
+                }
+            }
             val contentBytes = content.toByteArray(StandardCharsets.US_ASCII)
             beginObject()
             writeAscii("<< /Length ${contentBytes.size} >>\nstream\n")
@@ -160,10 +195,12 @@ object CompactPdfWriter {
 
             // Page dictionary
             beginObject()
+            val fontRes = if (page.ocrWords.isNotEmpty()) " /Font << /F1 $fontObjId 0 R >>" else ""
+            val procSet = if (page.ocrWords.isNotEmpty()) "/PDF /Text /ImageC /ImageB" else "/PDF /ImageC /ImageB"
             writeAscii(
                 "<< /Type /Page /Parent 2 0 R " +
                     "/MediaBox [ 0 0 ${fmt(page.pageWidthPt)} ${fmt(page.pageHeightPt)} ] " +
-                    "/Resources << /ProcSet [ /PDF /ImageC /ImageB ] /XObject << /Im0 $imgId 0 R >> >> " +
+                    "/Resources << /ProcSet [ $procSet ]$fontRes /XObject << /Im0 $imgId 0 R >> >> " +
                     "/Contents $contentId 0 R >>"
             )
             endObject()
@@ -185,7 +222,10 @@ object CompactPdfWriter {
         out.flush()
     }
 
-    private fun fmt(value: Float): String = String.format(java.util.Locale.US, "%.2f", value)
+    private fun fmt(value: Float): String {
+        val safe = if (value.isFinite()) value else 0f
+        return String.format(java.util.Locale.US, "%.2f", safe)
+    }
 
     private fun encodePdfString(value: String): String {
         val allAscii = value.all { it.code in 32..126 }

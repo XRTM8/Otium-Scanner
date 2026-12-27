@@ -50,6 +50,8 @@ class DocumentStore(private val context: Context) {
                     entry.listFiles()?.forEach { f ->
                         if (f.lastModified() < cutoff) f.delete()
                     }
+                } else if (entry.name == "pdf_thumbnails") {
+                    // Preserve persistent thumbnail cache to avoid re-rendering on next launch
                 } else {
                     entry.deleteRecursively()
                 }
@@ -86,12 +88,14 @@ class DocumentStore(private val context: Context) {
             }
         }
 
+        val seenUris = HashSet<String>()
         val scansDir = File(context.filesDir, "scans")
         if (scansDir.exists() && scansDir.isDirectory) {
             val files = scansDir.listFiles { f -> f.extension.equals("pdf", ignoreCase = true) } ?: emptyArray()
             files.sortedByDescending { it.lastModified() }.forEach { f ->
                 val uriStr = Uri.fromFile(f).toString()
                 val saved = recentMap[uriStr]
+                seenUris.add(uriStr)
                 list.add(
                     StoredDocument(
                         uriString = uriStr,
@@ -102,34 +106,71 @@ class DocumentStore(private val context: Context) {
                         totalPages = saved?.totalPages ?: 0,
                         scrollOffset = saved?.scrollOffset ?: 0,
                         folder = saved?.folder ?: "",
-                        isPinned = saved?.isPinned ?: false
+                        isPinned = saved?.isPinned ?: false,
+                        fileSizeBytes = f.length()
                     )
                 )
             }
         }
 
         for ((_, doc) in recentMap) {
-            if (list.none { it.uriString == doc.uriString }) {
-                if (doc.uri.scheme == "file" && !File(doc.uri.path ?: "").exists()) continue
-                list.add(doc)
+            if (!seenUris.add(doc.uriString)) continue
+            val fileSize = if (doc.uri.scheme == "file") {
+                val f = File(doc.uri.path ?: "")
+                if (!f.exists()) continue
+                f.length()
+            } else {
+                -1L
             }
+            list.add(doc.copy(fileSizeBytes = fileSize))
         }
         return list.sortedWith(compareByDescending<StoredDocument> { it.isPinned }.thenByDescending { it.timestamp })
     }
 
-    fun addOrUpdateDocument(uri: Uri, title: String? = null, isScanned: Boolean = false, page: Int = 1, total: Int = 0, offset: Int = 0) {
+    fun addOrUpdateDocument(
+        uri: Uri,
+        title: String? = null,
+        isScanned: Boolean = false,
+        page: Int = 0,
+        total: Int = 0,
+        offset: Int = 0,
+        timestamp: Long? = null
+    ) {
+        addOrUpdateDocumentInternal(
+            uri = uri,
+            title = title,
+            isScanned = isScanned,
+            page = page,
+            total = total,
+            offset = offset,
+            timestamp = timestamp,
+            notify = true
+        )
+    }
+
+    private fun addOrUpdateDocumentInternal(
+        uri: Uri,
+        title: String? = null,
+        isScanned: Boolean = false,
+        page: Int = 0,
+        total: Int = 0,
+        offset: Int = 0,
+        timestamp: Long? = null,
+        notify: Boolean = true
+    ) {
         val resolvedTitle = if (!title.isNullOrBlank() && !title.startsWith("document:")) title else resolveDisplayName(context, uri)
         val existing = getDocument(uri)
-        val resolvedPage = if (page > 1) page else (existing?.lastPage ?: 1)
+        val resolvedPage = if (page >= 1) page else (existing?.lastPage ?: 1)
         val resolvedTotal = if (total > 0) total else (existing?.totalPages ?: 0)
-        val resolvedOffset = if (page > 1) offset else (existing?.scrollOffset ?: 0)
+        val resolvedOffset = if (page >= 1) offset else (existing?.scrollOffset ?: 0)
+        val resolvedTimestamp = timestamp ?: System.currentTimeMillis()
 
         val db = dbHelper.writableDatabase
         val values = ContentValues().apply {
             put(OtiumDbHelper.COL_DOC_URI, uri.toString())
             put(OtiumDbHelper.COL_DOC_TITLE, resolvedTitle)
             put(OtiumDbHelper.COL_DOC_IS_SCANNED, if (isScanned) 1 else 0)
-            put(OtiumDbHelper.COL_DOC_TIMESTAMP, System.currentTimeMillis())
+            put(OtiumDbHelper.COL_DOC_TIMESTAMP, resolvedTimestamp)
             put(OtiumDbHelper.COL_DOC_LAST_PAGE, resolvedPage)
             put(OtiumDbHelper.COL_DOC_TOTAL_PAGES, resolvedTotal)
             put(OtiumDbHelper.COL_DOC_SCROLL_OFFSET, resolvedOffset)
@@ -137,7 +178,7 @@ class DocumentStore(private val context: Context) {
             put(OtiumDbHelper.COL_DOC_IS_PINNED, if (existing?.isPinned == true) 1 else 0)
         }
         db.insertWithOnConflict(OtiumDbHelper.TABLE_DOCUMENTS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
-        notifyChanged()
+        if (notify) notifyChanged()
     }
 
     fun togglePinned(uri: Uri): Boolean {
@@ -149,7 +190,7 @@ class DocumentStore(private val context: Context) {
         }
         val rows = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         if (rows == 0) {
-            addOrUpdateDocument(uri)
+            addOrUpdateDocumentInternal(uri, notify = false)
             db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         }
         notifyChanged()
@@ -166,7 +207,7 @@ class DocumentStore(private val context: Context) {
             for (uri in uris) {
                 val rows = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
                 if (rows == 0) {
-                    addOrUpdateDocument(uri)
+                    addOrUpdateDocumentInternal(uri, notify = false)
                     db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
                 }
             }
@@ -185,7 +226,7 @@ class DocumentStore(private val context: Context) {
         }
         val rows = db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         if (rows == 0) {
-            addOrUpdateDocument(uri)
+            addOrUpdateDocumentInternal(uri, notify = false)
             db.update(OtiumDbHelper.TABLE_DOCUMENTS, values, "${OtiumDbHelper.COL_DOC_URI} = ?", arrayOf(uri.toString()))
         }
         notifyChanged()
@@ -249,6 +290,8 @@ class DocumentStore(private val context: Context) {
 
     fun renameDocument(doc: StoredDocument, newTitle: String): Boolean {
         val cleanTitle = newTitle.trim().ifBlank { return false }
+        var renamedFrom: File? = null
+        var renamedTo: File? = null
         val newUri = if (doc.isScanned && doc.uri.scheme == "file") {
             try {
                 val oldFile = File(doc.uri.path ?: "")
@@ -261,7 +304,11 @@ class DocumentStore(private val context: Context) {
                         candidate = File(oldFile.parentFile, "${baseSanitized}_$suffix.pdf")
                         suffix++
                     }
-                    if (candidate.absolutePath == oldFile.absolutePath || oldFile.renameTo(candidate)) {
+                    if (candidate.absolutePath == oldFile.absolutePath) {
+                        doc.uri
+                    } else if (oldFile.renameTo(candidate)) {
+                        renamedFrom = oldFile
+                        renamedTo = candidate
                         Uri.fromFile(candidate)
                     } else {
                         doc.uri
@@ -272,6 +319,7 @@ class DocumentStore(private val context: Context) {
 
         val db = dbHelper.writableDatabase
         var updatedRows = 0
+        var dbSucceeded = false
         db.beginTransaction()
         try {
             val values = ContentValues().apply {
@@ -296,8 +344,12 @@ class DocumentStore(private val context: Context) {
                 }
             }
             db.setTransactionSuccessful()
+            dbSucceeded = true
         } finally {
             db.endTransaction()
+            if (!dbSucceeded && renamedFrom != null && renamedTo != null) {
+                runCatching { renamedTo.renameTo(renamedFrom) }
+            }
         }
         if (updatedRows > 0 && newUri != doc.uri) {
             PdfThumbnailLoader.migrateThumbnail(context, doc.uri, newUri)

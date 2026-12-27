@@ -40,7 +40,6 @@ import com.otium.lab.scanner.model.ScanFilter
 import com.otium.lab.scanner.store.ScanPreferences
 import com.otium.lab.ui.theme.AppThemeMode
 import com.otium.lab.ui.theme.ThemePreferences
-import com.otium.lab.update.UpdateManager
 import com.otium.lab.update.UpdateState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,7 +79,8 @@ fun SettingsSheet(
                 isBackingUp = false
                 Toast.makeText(
                     context,
-                    if (count >= 0) "تم تصدير $count مستند بنجاح" else "تعذر تصدير النسخة الاحتياطية",
+                    if (count >= 0) context.getString(R.string.backup_export_success, count)
+                    else context.getString(R.string.backup_export_failed),
                     Toast.LENGTH_SHORT
                 ).show()
             }
@@ -96,11 +96,12 @@ fun SettingsSheet(
                 val count = runCatching { LibraryBackupManager.importBackupZip(context, documentStore, uri) }.getOrDefault(-1)
                 isBackingUp = false
                 if (count > 0) onLibraryChanged()
-                Toast.makeText(
-                    context,
-                    if (count >= 0) "تمت استعادة $count مستند" else "ملف النسخة الاحتياطية غير صالح",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val msg = when {
+                    count > 0 -> context.getString(R.string.backup_restore_success, count)
+                    count == 0 -> context.getString(R.string.backup_restore_empty)
+                    else -> context.getString(R.string.backup_restore_invalid)
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -195,8 +196,13 @@ fun SettingsSheet(
                     )
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(PdfExportQuality.entries) { quality ->
+                            val labelRes = when (quality) {
+                                PdfExportQuality.HIGH -> R.string.quality_high
+                                PdfExportQuality.BALANCED -> R.string.quality_balanced
+                                PdfExportQuality.COMPACT -> R.string.quality_compact
+                            }
                             ZoetPill(
-                                label = quality.labelAr,
+                                label = stringResource(labelRes),
                                 selected = defaultQuality == quality,
                                 onClick = {
                                     defaultQuality = quality
@@ -212,8 +218,12 @@ fun SettingsSheet(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         PdfPageSize.entries.forEach { size ->
+                            val labelRes = when (size) {
+                                PdfPageSize.A4 -> R.string.page_size_a4
+                                PdfPageSize.FIT_IMAGE -> R.string.page_size_fit
+                            }
                             ZoetPill(
-                                label = size.labelAr,
+                                label = stringResource(labelRes),
                                 selected = defaultPageSize == size,
                                 onClick = {
                                     defaultPageSize = size
@@ -249,9 +259,13 @@ fun SettingsSheet(
                             )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
-                                Text("تحديثات التطبيق", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = "الإصدار الحالي: v${BuildConfig.VERSION_NAME}",
+                                    text = stringResource(R.string.settings_updates_title),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = stringResource(R.string.settings_current_version, BuildConfig.VERSION_NAME),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -278,7 +292,11 @@ fun SettingsSheet(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("جارٍ الفحص...", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = stringResource(R.string.settings_update_checking),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                         is UpdateState.Available -> {
@@ -295,13 +313,17 @@ fun SettingsSheet(
                                 onClick = { onDownloadUpdate(updateState.update) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("تنزيل وتثبيت", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.settings_update_download_install), fontWeight = FontWeight.Bold)
                             }
                         }
                         is UpdateState.Downloading -> {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "جارٍ التنزيل ${updateState.downloadedMb} / ${updateState.totalMb} MB",
+                                    text = stringResource(
+                                        R.string.settings_update_downloading,
+                                        updateState.downloadedMb,
+                                        updateState.totalMb
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
@@ -316,17 +338,17 @@ fun SettingsSheet(
                                 onClick = { onInstallUpdate(updateState.file) },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("تثبيت الآن", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.settings_update_install_now), fontWeight = FontWeight.Bold)
                             }
                         }
                         is UpdateState.UpToDate -> {
                             Text(
-                                text = "أنت تستخدم أحدث إصدار",
+                                text = stringResource(R.string.settings_update_up_to_date),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
-                                Text("إعادة الفحص")
+                                Text(stringResource(R.string.settings_update_recheck))
                             }
                         }
                         is UpdateState.Error -> {
@@ -336,12 +358,12 @@ fun SettingsSheet(
                                 color = MaterialTheme.colorScheme.error
                             )
                             OutlinedButton(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
-                                Text("إعادة المحاولة")
+                                Text(stringResource(R.string.settings_update_retry))
                             }
                         }
                         UpdateState.Idle -> {
                             Button(onClick = onCheckUpdates, modifier = Modifier.fillMaxWidth()) {
-                                Text("التحقق من التحديثات", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.settings_update_check), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -358,8 +380,8 @@ fun SettingsSheet(
                 Column {
                     SettingsRow(
                         icon = Icons.Rounded.Palette,
-                        title = "المظهر",
-                        subtitle = currentTheme.labelAr,
+                        title = stringResource(R.string.settings_appearance_title),
+                        subtitle = stringResource(currentTheme.labelRes),
                         onClick = {
                             val next = if (currentTheme == AppThemeMode.AMOLED) AppThemeMode.LIGHT else AppThemeMode.AMOLED
                             themePreferences.setTheme(next)
@@ -368,22 +390,25 @@ fun SettingsSheet(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingsRow(
                         icon = Icons.Rounded.Upload,
-                        title = "تصدير نسخة احتياطية (ZIP)",
-                        subtitle = if (isBackingUp) "جارٍ المعالجة..." else "حفظ المستندات والمجلدات في ملف واحد",
+                        title = stringResource(R.string.settings_backup_export_title),
+                        subtitle = stringResource(
+                            if (isBackingUp) R.string.settings_backup_processing
+                            else R.string.settings_backup_export_sub
+                        ),
                         onClick = { if (!isBackingUp) exportBackupLauncher.launch("otium-scanner-backup.zip") }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingsRow(
                         icon = Icons.Rounded.Download,
-                        title = "استعادة نسخة احتياطية",
-                        subtitle = "استيراد المستندات من ملف ZIP",
+                        title = stringResource(R.string.settings_backup_restore_title),
+                        subtitle = stringResource(R.string.settings_backup_restore_sub),
                         onClick = { if (!isBackingUp) importBackupLauncher.launch(arrayOf("application/zip", "*/*")) }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingsRow(
                         icon = Icons.Rounded.CleaningServices,
-                        title = "تنظيف الذاكرة المؤقتة",
-                        subtitle = "المساحة المستخدمة: $formattedStorage",
+                        title = stringResource(R.string.settings_clear_cache_title),
+                        subtitle = stringResource(R.string.settings_storage_used, formattedStorage),
                         onClick = {
                             scope.launch {
                                 val updated = withContext(Dispatchers.IO) {
@@ -391,15 +416,22 @@ fun SettingsSheet(
                                     documentStore.getStorageUsageBytes()
                                 }
                                 storageBytes = updated
-                                Toast.makeText(context, "تم تفريغ الذاكرة المؤقتة", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.settings_cache_cleared),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     SettingsRow(
                         icon = Icons.Rounded.Info,
-                        title = "عن Otium Scanner",
-                        subtitle = "محرك Kotlin + Skia محلي 100% · ${Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM64"}",
+                        title = stringResource(R.string.settings_about_title),
+                        subtitle = stringResource(
+                            R.string.settings_about_sub,
+                            Build.SUPPORTED_ABIS.firstOrNull() ?: "ARM64"
+                        ),
                         onClick = {}
                     )
                 }

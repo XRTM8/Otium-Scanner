@@ -1,7 +1,6 @@
 package com.otium.lab.scanner.components
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint as AndroidPaint
 import android.graphics.Path as AndroidPath
@@ -34,6 +33,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -43,9 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.otium.lab.scanner.store.SignatureStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.FileOutputStream
-import java.util.UUID
 import kotlin.math.roundToInt
 
 @Composable
@@ -54,13 +57,18 @@ fun SignaturePadDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val sigDir = remember { File(context.filesDir, "signatures").apply { if (!exists()) mkdirs() } }
-    var savedFiles by remember { mutableStateOf(sigDir.listFiles()?.sortedByDescending { it.lastModified() }?.toList().orEmpty()) }
+    val scope = rememberCoroutineScope()
+    val signatureStore = remember { SignatureStore(context) }
+    var savedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     val strokes = remember { mutableStateListOf<List<Offset>>() }
     var currentStroke by remember { mutableStateOf<List<Offset>>(emptyList()) }
     var selectedColor by remember { mutableStateOf(Color(0xFF0F172A)) }
     var canvasWidth by remember { mutableIntStateOf(600) }
     var canvasHeight by remember { mutableIntStateOf(260) }
+
+    LaunchedEffect(signatureStore) {
+        savedFiles = withContext(Dispatchers.IO) { signatureStore.listSignatures() }
+    }
 
     val inkColors = listOf(
         Color(0xFF0F172A), // Ink Black
@@ -79,30 +87,37 @@ fun SignaturePadDialog(
                     Text("التوقيعات المحفوظة (اضغط للاختيار):", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(savedFiles, key = { it.absolutePath }) { file ->
-                            val bmp = remember(file) { BitmapFactory.decodeFile(file.absolutePath) }
+                            val bmp by produceState<Bitmap?>(null, file) {
+                                value = withContext(Dispatchers.IO) { signatureStore.loadBitmap(file) }
+                            }
                             if (bmp != null) {
-                                Box(
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .size(width = 96.dp, height = 48.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.White)
                                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
-                                        .clickable { onConfirm(bmp) }
+                                        .clickable { onConfirm(bmp!!) }
                                 ) {
                                     Image(
-                                        bitmap = bmp.asImageBitmap(),
+                                        bitmap = bmp!!.asImageBitmap(),
                                         contentDescription = "توقيع محفوظ",
                                         contentScale = ContentScale.Fit,
-                                        modifier = Modifier.fillMaxSize().padding(4.dp)
+                                        modifier = Modifier.size(width = 80.dp, height = 48.dp).padding(4.dp)
                                     )
                                     IconButton(
                                         onClick = {
-                                            file.delete()
-                                            savedFiles = sigDir.listFiles()?.sortedByDescending { it.lastModified() }?.toList().orEmpty()
+                                            scope.launch {
+                                                val updated = withContext(Dispatchers.IO) {
+                                                    signatureStore.deleteSignature(file)
+                                                    signatureStore.listSignatures()
+                                                }
+                                                savedFiles = updated
+                                            }
                                         },
-                                        modifier = Modifier.align(Alignment.TopEnd).size(20.dp)
+                                        modifier = Modifier.size(48.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
+                                        Icon(Icons.Rounded.Delete, contentDescription = "حذف", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -118,16 +133,23 @@ fun SignaturePadDialog(
                     inkColors.forEach { c ->
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .background(c)
-                                .border(
-                                    width = if (selectedColor == c) 3.dp else 1.dp,
-                                    color = if (selectedColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
-                                    shape = CircleShape
-                                )
-                                .clickable { selectedColor = c }
-                        )
+                                .clickable { selectedColor = c },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(c)
+                                    .border(
+                                        width = if (selectedColor == c) 3.dp else 1.dp,
+                                        color = if (selectedColor == c) MaterialTheme.colorScheme.primary else Color.Gray,
+                                        shape = CircleShape
+                                    )
+                            )
+                        }
                     }
                 }
                 Box(
@@ -177,11 +199,12 @@ fun SignaturePadDialog(
                 enabled = strokes.isNotEmpty(),
                 onClick = {
                     val bmp = renderSignatureBitmap(strokes, canvasWidth, canvasHeight, selectedColor.toArgb())
-                    runCatching {
-                        val out = File(sigDir, "sig_${UUID.randomUUID()}.png")
-                        FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            runCatching { signatureStore.saveSignature(bmp) }
+                        }
+                        onConfirm(bmp)
                     }
-                    onConfirm(bmp)
                 }
             ) { Text("حفظ ووضع على الصفحة") }
         },
@@ -230,13 +253,14 @@ private fun renderSignatureBitmap(
 fun SignaturePlacementDialog(
     pageBitmap: Bitmap,
     signatureBitmap: Bitmap,
-    onConfirm: (normX: Float, normY: Float, normW: Float) -> Unit,
+    onConfirm: (normX: Float, normY: Float, normW: Float, rotationDeg: Float) -> Unit,
     onDismiss: () -> Unit
 ) {
     var boxSize by remember { mutableStateOf(IntSize(1, 1)) }
     var normX by remember { mutableFloatStateOf(0.62f) }
     var normY by remember { mutableFloatStateOf(0.78f) }
     var normW by remember { mutableFloatStateOf(0.28f) }
+    var rotationDeg by remember { mutableFloatStateOf(0f) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -253,8 +277,8 @@ fun SignaturePlacementDialog(
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Rounded.Close, contentDescription = "إلغاء", tint = Color.White)
                     }
-                    Text("اسحب التوقيع للمكان المطلوب", color = Color.White, fontWeight = FontWeight.Bold)
-                    Button(onClick = { onConfirm(normX, normY, normW) }) {
+                    Text("اسحب أو كبّر بإصبعين", color = Color.White, fontWeight = FontWeight.Bold)
+                    Button(onClick = { onConfirm(normX, normY, normW, rotationDeg) }) {
                         Text("تثبيت")
                     }
                 }
@@ -269,10 +293,15 @@ fun SignaturePlacementDialog(
                         Spacer(Modifier.width(12.dp))
                         Slider(
                             value = normW,
-                            onValueChange = { normW = it.coerceIn(0.12f, 0.65f) },
-                            valueRange = 0.12f..0.65f,
+                            onValueChange = { normW = it.coerceIn(0.12f, 0.75f) },
+                            valueRange = 0.12f..0.75f,
                             modifier = Modifier.weight(1f)
                         )
+                        if (kotlin.math.abs(rotationDeg) > 1f) {
+                            TextButton(onClick = { rotationDeg = 0f }) {
+                                Text("0°", color = Color.White, fontSize = 12.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -282,11 +311,26 @@ fun SignaturePlacementDialog(
                 contentAlignment = Alignment.Center
             ) {
                 val aspect = (pageBitmap.width.toFloat() / pageBitmap.height.toFloat().coerceAtLeast(1f)).coerceIn(0.2f, 5f)
+                val sigAspect = signatureBitmap.height.toFloat() / signatureBitmap.width.toFloat().coerceAtLeast(1f)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(aspect)
                         .onSizeChanged { boxSize = it }
+                        .pointerInput(boxSize, sigAspect) {
+                            detectTransformGestures { _, pan, zoom, rotation ->
+                                if (boxSize.width > 0 && boxSize.height > 0) {
+                                    val nextW = (normW * zoom).coerceIn(0.12f, 0.75f)
+                                    val curMaxX = (1f - nextW).coerceAtLeast(0f)
+                                    val curSigH = (boxSize.width * nextW * sigAspect).coerceAtLeast(20f)
+                                    val curMaxY = (1f - curSigH / boxSize.height.toFloat()).coerceAtLeast(0f)
+                                    normW = nextW
+                                    normX = (normX + pan.x / boxSize.width).coerceIn(0f, curMaxX)
+                                    normY = (normY + pan.y / boxSize.height).coerceIn(0f, curMaxY)
+                                    rotationDeg = (rotationDeg + rotation).coerceIn(-45f, 45f)
+                                }
+                            }
+                        }
                 ) {
                     Image(
                         bitmap = pageBitmap.asImageBitmap(),
@@ -294,11 +338,12 @@ fun SignaturePlacementDialog(
                         contentScale = ContentScale.FillBounds,
                         modifier = Modifier.fillMaxSize()
                     )
-                    val sigAspect = signatureBitmap.height.toFloat() / signatureBitmap.width.toFloat().coerceAtLeast(1f)
                     val sigPxW = (boxSize.width * normW).roundToInt().coerceAtLeast(30)
                     val sigPxH = (sigPxW * sigAspect).roundToInt().coerceAtLeast(20)
-                    val posX = (normX * boxSize.width).roundToInt().coerceIn(0, (boxSize.width - sigPxW).coerceAtLeast(0))
-                    val posY = (normY * boxSize.height).roundToInt().coerceIn(0, (boxSize.height - sigPxH).coerceAtLeast(0))
+                    val maxNormX = (1f - normW).coerceAtLeast(0f)
+                    val maxNormY = if (boxSize.height > 0) (1f - sigPxH.toFloat() / boxSize.height.toFloat()).coerceAtLeast(0f) else 0.92f
+                    val posX = (normX.coerceIn(0f, maxNormX) * boxSize.width).roundToInt().coerceIn(0, (boxSize.width - sigPxW).coerceAtLeast(0))
+                    val posY = (normY.coerceIn(0f, maxNormY) * boxSize.height).roundToInt().coerceIn(0, (boxSize.height - sigPxH).coerceAtLeast(0))
 
                     Image(
                         bitmap = signatureBitmap.asImageBitmap(),
@@ -310,16 +355,8 @@ fun SignaturePlacementDialog(
                                 width = with(androidx.compose.ui.platform.LocalDensity.current) { sigPxW.toDp() },
                                 height = with(androidx.compose.ui.platform.LocalDensity.current) { sigPxH.toDp() }
                             )
+                            .graphicsLayer(rotationZ = rotationDeg)
                             .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
-                            .pointerInput(boxSize) {
-                                detectDragGestures { change, drag ->
-                                    change.consume()
-                                    if (boxSize.width > 0 && boxSize.height > 0) {
-                                        normX = (normX + drag.x / boxSize.width).coerceIn(0f, 1f - normW)
-                                        normY = (normY + drag.y / boxSize.height).coerceIn(0f, 0.92f)
-                                    }
-                                }
-                            }
                     )
                 }
             }

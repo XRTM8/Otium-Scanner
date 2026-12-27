@@ -18,7 +18,7 @@ object DocumentRegionDetector {
         val scale = minOf(1f, 320f / max(source.width, source.height))
         val width = (source.width * scale).toInt().coerceAtLeast(2)
         val height = (source.height * scale).toInt().coerceAtLeast(2)
-        val thumb = Bitmap.createScaledBitmap(source, width, height, true)
+        val thumb = if (scale < 1f) Bitmap.createScaledBitmap(source, width, height, true) else source
         val pixels = IntArray(width * height)
         thumb.getPixels(pixels, 0, width, 0, 0, width, height)
         if (thumb !== source) thumb.recycle()
@@ -46,19 +46,29 @@ object DocumentRegionDetector {
         val smooth = gaussianBlur5x5(luma, width, height)
         val marginX = (width / 24).coerceAtLeast(2)
         val marginY = (height / 24).coerceAtLeast(2)
-        val borderR = ArrayList<Float>(total / 8)
-        val borderG = ArrayList<Float>(total / 8)
-        val borderB = ArrayList<Float>(total / 8)
-        val borderL = ArrayList<Float>(total / 8)
+        var borderCount = 0
+        for (y in 0 until height) {
+            for (x in 0 until width) {
+                if (x < marginX || x >= width - marginX || y < marginY || y >= height - marginY) {
+                    borderCount++
+                }
+            }
+        }
+        val borderR = FloatArray(borderCount)
+        val borderG = FloatArray(borderCount)
+        val borderB = FloatArray(borderCount)
+        val borderL = FloatArray(borderCount)
+        var bIdx = 0
 
         for (y in 0 until height) {
             for (x in 0 until width) {
                 if (x < marginX || x >= width - marginX || y < marginY || y >= height - marginY) {
                     val i = y * width + x
-                    borderR.add(rBuf[i])
-                    borderG.add(gBuf[i])
-                    borderB.add(bBuf[i])
-                    borderL.add(smooth[i])
+                    borderR[bIdx] = rBuf[i]
+                    borderG[bIdx] = gBuf[i]
+                    borderB[bIdx] = bBuf[i]
+                    borderL[bIdx] = smooth[i]
+                    bIdx++
                 }
             }
         }
@@ -170,7 +180,7 @@ object DocumentRegionDetector {
         return out
     }
 
-    private fun median(vals: MutableList<Float>): Float {
+    private fun median(vals: FloatArray): Float {
         if (vals.isEmpty()) return 128f
         vals.sort()
         return vals[vals.size / 2]

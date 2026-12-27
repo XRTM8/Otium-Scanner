@@ -27,7 +27,6 @@ import androidx.compose.ui.unit.sp
 import com.otium.lab.R
 import com.otium.lab.library.StoredDocument
 import com.otium.lab.library.util.PdfThumbnailLoader
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,10 +49,13 @@ fun DocumentCard(
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     var thumbnail by remember(doc.uriString) { mutableStateOf<Bitmap?>(null) }
-    val dateStr = remember(doc.timestamp) {
-        SimpleDateFormat("dd MMM yyyy · hh:mm a", Locale.getDefault()).format(Date(doc.timestamp))
+    val dateFormatter = remember(Locale.getDefault()) {
+        SimpleDateFormat("dd MMM yyyy · hh:mm a", Locale.getDefault())
     }
-    val sizeStr = remember(doc.uriString) { formatDocSize(doc) }
+    val dateStr = remember(doc.timestamp, dateFormatter) {
+        dateFormatter.format(Date(doc.timestamp))
+    }
+    val sizeStr = remember(doc.fileSizeBytes) { formatDocSize(doc.fileSizeBytes) }
 
     LaunchedEffect(doc.uriString) {
         thumbnail = PdfThumbnailLoader.loadThumbnail(context, doc.uri, targetWidth = 220)
@@ -193,7 +195,7 @@ fun DocumentGridCard(
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
     var thumbnail by remember(doc.uriString) { mutableStateOf<Bitmap?>(null) }
-    val sizeStr = remember(doc.uriString) { formatDocSize(doc) }
+    val sizeStr = remember(doc.fileSizeBytes) { formatDocSize(doc.fileSizeBytes) }
 
     LaunchedEffect(doc.uriString) {
         thumbnail = PdfThumbnailLoader.loadThumbnail(context, doc.uri, targetWidth = 300)
@@ -337,9 +339,7 @@ private fun DocumentActionMenu(
     }
 }
 
-private fun formatDocSize(doc: StoredDocument): String {
-    if (doc.uri.scheme != "file") return ""
-    val bytes = File(doc.uri.path ?: "").takeIf { it.exists() }?.length() ?: 0L
+private fun formatDocSize(bytes: Long): String {
     return when {
         bytes >= 1024 * 1024 -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
         bytes > 0L -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"

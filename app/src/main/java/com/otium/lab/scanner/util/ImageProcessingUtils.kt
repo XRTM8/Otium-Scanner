@@ -19,7 +19,25 @@ object ImageProcessingUtils {
 
     private const val TAG = "ImageProcessingUtils"
     private const val DEFAULT_MAX_DIM = 4096
+    private const val MAX_INPUT_BYTES = 32 * 1024 * 1024
     private const val JPEG_QUALITY = 95
+
+    private fun readBytesBounded(input: java.io.InputStream, maxBytes: Int = MAX_INPUT_BYTES): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                Log.w(TAG, "Input image stream exceeded $maxBytes bytes limit")
+                return null
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
+    }
 
     fun processImageProxy(imageProxy: ImageProxy, targetMaxDim: Int = DEFAULT_MAX_DIM): ByteArray? {
         return try {
@@ -64,24 +82,40 @@ object ImageProcessingUtils {
 
     fun processUriImage(context: Context, uri: Uri, targetMaxDim: Int = DEFAULT_MAX_DIM): ByteArray? {
         return try {
-            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+            val bytes = context.contentResolver.openInputStream(uri)?.use { readBytesBounded(it) } ?: return null
             val sampledBitmap = decodeSampledBitmap(bytes, targetMaxDim) ?: return null
 
-            val rotationDegrees = runCatching {
+            val orientation = runCatching {
                 val exif = ExifInterface(ByteArrayInputStream(bytes))
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270
-                    else -> 0
-                }
-            }.getOrDefault(0)
+                exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
 
-            val finalBitmap = if (rotationDegrees != 0) {
-                val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
-                val rotated = Bitmap.createBitmap(sampledBitmap, 0, 0, sampledBitmap.width, sampledBitmap.height, matrix, true)
-                if (rotated !== sampledBitmap) sampledBitmap.recycle()
-                rotated
+            val matrix = Matrix()
+            var needsTransform = true
+            when (orientation) {
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                    matrix.setRotate(180f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_TRANSPOSE -> {
+                    matrix.setRotate(90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+                ExifInterface.ORIENTATION_TRANSVERSE -> {
+                    matrix.setRotate(-90f)
+                    matrix.postScale(-1f, 1f)
+                }
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
+                else -> needsTransform = false
+            }
+
+            val finalBitmap = if (needsTransform) {
+                val transformed = Bitmap.createBitmap(sampledBitmap, 0, 0, sampledBitmap.width, sampledBitmap.height, matrix, true)
+                if (transformed !== sampledBitmap) sampledBitmap.recycle()
+                transformed
             } else {
                 sampledBitmap
             }

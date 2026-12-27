@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -39,10 +40,12 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.otium.lab.R
@@ -67,24 +70,26 @@ fun ScannerPdfPreviewScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var activeUri by remember(uri) { mutableStateOf(uri) }
-    var pageCount by remember(activeUri) { mutableIntStateOf(0) }
-    var errorMsg by remember(activeUri) { mutableStateOf<String?>(null) }
+    var reloadNonce by remember(uri) { mutableIntStateOf(0) }
+    var pageCount by remember(activeUri, reloadNonce) { mutableIntStateOf(0) }
+    var errorMsg by remember(activeUri, reloadNonce) { mutableStateOf<String?>(null) }
     var isExportingImages by remember { mutableStateOf(false) }
     var showPageManager by remember { mutableStateOf(false) }
     var showInfoSheet by remember { mutableStateOf(false) }
     var showScrubber by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var isRebuildingPdf by remember { mutableStateOf(false) }
-    var zoomScale by remember { mutableFloatStateOf(1f) }
-    var panX by remember { mutableFloatStateOf(0f) }
+    var zoomScale by remember(activeUri, reloadNonce) { mutableFloatStateOf(1f) }
+    var panX by remember(activeUri, reloadNonce) { mutableFloatStateOf(0f) }
+    var panY by remember(activeUri, reloadNonce) { mutableFloatStateOf(0f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     val listState = rememberLazyListState()
     val currentPageNum by remember { derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) } }
-    var pdfHandle by remember(activeUri) { mutableStateOf<SafePdfHandle?>(null) }
-    val pageCache = remember(activeUri) {
-        object : LruCache<Int, Bitmap>(8) {
-            override fun entryRemoved(evicted: Boolean, key: Int, oldValue: Bitmap, newValue: Bitmap?) {
-                if (evicted && !oldValue.isRecycled) oldValue.recycle()
-            }
+    var pdfHandle by remember(activeUri, reloadNonce) { mutableStateOf<SafePdfHandle?>(null) }
+    val pageCache = remember(activeUri, reloadNonce) {
+        val maxCacheBytes = 20 * 1024 * 1024
+        object : LruCache<Int, Bitmap>(maxCacheBytes) {
+            override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
         }
     }
 
@@ -94,26 +99,44 @@ fun ScannerPdfPreviewScreen(
     val previewFailedLabel = stringResource(R.string.pdf_preview_failed)
     val pagesUpdatedLabel = stringResource(R.string.pdf_pages_updated)
 
-    LaunchedEffect(activeUri) {
-        withContext(Dispatchers.IO) {
+    DisposableEffect(activeUri, reloadNonce) {
+        var disposed = false
+        val job = scope.launch(Dispatchers.IO) {
+            var pfd: ParcelFileDescriptor? = null
+            var createdHandle: SafePdfHandle? = null
             try {
-                val pfd = if (activeUri.scheme == "file") {
+                pfd = if (activeUri.scheme == "file") {
                     ParcelFileDescriptor.open(File(activeUri.path ?: ""), ParcelFileDescriptor.MODE_READ_ONLY)
                 } else {
                     context.contentResolver.openFileDescriptor(activeUri, "r")
                         ?: throw IllegalArgumentException(openFailedLabel)
                 }
-                val handle = SafePdfHandle(pfd, PdfRenderer(pfd))
-                pageCount = handle.pageCount
-                pdfHandle = handle
+                val renderer = PdfRenderer(pfd)
+                val handle = SafePdfHandle(pfd, renderer)
+                createdHandle = handle
+                pfd = null // owned by handle now
+                withContext(Dispatchers.Main) {
+                    if (disposed) {
+                        scope.launch(Dispatchers.IO) { handle.closeSafely() }
+                    } else {
+                        pageCount = handle.pageCount
+                        pdfHandle = handle
+                        createdHandle = null
+                    }
+                }
             } catch (t: Throwable) {
-                errorMsg = t.localizedMessage ?: previewFailedLabel
+                runCatching { pfd?.close() }
+                createdHandle?.closeSafely()
+                if (!disposed) {
+                    withContext(Dispatchers.Main) {
+                        errorMsg = t.localizedMessage ?: previewFailedLabel
+                    }
+                }
             }
         }
-    }
-
-    DisposableEffect(activeUri) {
         onDispose {
+            disposed = true
+            job.cancel()
             val handle = pdfHandle
             pdfHandle = null
             pageCache.evictAll()
@@ -177,7 +200,7 @@ fun ScannerPdfPreviewScreen(
                     IconButton(
                         enabled = pageCount > 0,
                         onClick = {
-                            val ok = PdfPrintHelper.printPdf(context, activeUri, title)
+                            val ok = PdfPrintHelper.printPdf(context, activeUri, title, pageCount = pageCount)
                             if (!ok) {
                                 Toast.makeText(context, context.getString(R.string.pdf_print_failed), Toast.LENGTH_SHORT).show()
                             }
@@ -247,7 +270,21 @@ fun ScannerPdfPreviewScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(MaterialTheme.colorScheme.background)
-                        .pointerInput(activeUri) {
+                        .onSizeChanged { viewportSize = it }
+                        .pointerInput(activeUri, reloadNonce) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (zoomScale > 1.05f) {
+                                        zoomScale = 1f
+                                        panX = 0f
+                                        panY = 0f
+                                    } else {
+                                        zoomScale = 2.2f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(activeUri, reloadNonce) {
                             awaitEachGesture {
                                 awaitFirstDown(requireUnconsumed = false)
                                 do {
@@ -259,10 +296,14 @@ fun ScannerPdfPreviewScreen(
                                         if (zoomChange != 1f || (zoomScale > 1.02f && panChange != Offset.Zero)) {
                                             val nextScale = (zoomScale * zoomChange).coerceIn(1f, 3.5f)
                                             zoomScale = nextScale
-                                            panX = if (nextScale > 1f) {
-                                                (panX + panChange.x).coerceIn(-600f, 600f)
+                                            val maxPanX = (viewportSize.width * (nextScale - 1f)) / 2f
+                                            val maxPanY = (viewportSize.height * (nextScale - 1f)) / 2f
+                                            if (nextScale > 1.01f) {
+                                                panX = (panX + panChange.x).coerceIn(-maxPanX, maxPanX)
+                                                panY = (panY + panChange.y).coerceIn(-maxPanY, maxPanY)
                                             } else {
-                                                0f
+                                                panX = 0f
+                                                panY = 0f
                                             }
                                             if (pressedCount >= 2) event.changes.forEach { it.consume() }
                                         }
@@ -270,7 +311,7 @@ fun ScannerPdfPreviewScreen(
                                 } while (event.changes.any { it.pressed })
                             }
                         }
-                        .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale, translationX = panX),
+                        .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale, translationX = panX, translationY = panY),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 72.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -369,6 +410,7 @@ fun ScannerPdfPreviewScreen(
                         val newUri = Uri.fromFile(rebuilt)
                         onPdfModified(newUri, rebuilt.nameWithoutExtension, orderSnapshot.size)
                         activeUri = newUri
+                        reloadNonce++
                         showPageManager = false
                         Toast.makeText(context, pagesUpdatedLabel, Toast.LENGTH_SHORT).show()
                     } catch (t: Throwable) {

@@ -68,8 +68,8 @@ class CropFilterState(
         }
     }
 
-    fun confirmCrop(scope: CoroutineScope) {
-        if (isProcessing || !cropQuad.isValid()) return
+    fun confirmCrop(scope: CoroutineScope): Boolean {
+        if (isProcessing || !cropQuad.isValid()) return false
         val quad = cropQuad
         val source = activeBytes
         isProcessing = true
@@ -83,6 +83,7 @@ class CropFilterState(
                 isProcessing = false
             }
         }
+        return true
     }
 
     suspend fun applySelectedFilter() {
@@ -103,8 +104,6 @@ class CropFilterState(
         if (bitmap != null && filter == selectedFilter && baseBytes === croppedBaseBytes) {
             filterCache[filter] = processedBytes
             displayedBitmap = bitmap
-        } else {
-            bitmap?.recycle()
         }
         isProcessing = false
     }

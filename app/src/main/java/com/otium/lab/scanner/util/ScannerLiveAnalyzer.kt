@@ -11,13 +11,11 @@ class ScannerLiveAnalyzer(
 ) : ImageAnalysis.Analyzer {
     private var lastAnalysis = 0L
 
-    private fun analyzeFrameQuality(bitmap: Bitmap): Pair<Boolean, Boolean> {
-        val w = 160
-        val h = (bitmap.height * 160f / bitmap.width.coerceAtLeast(1)).toInt().coerceAtLeast(40)
-        val thumb = Bitmap.createScaledBitmap(bitmap, w, h, false)
+    private fun analyzeFrameQuality(thumb: Bitmap): Pair<Boolean, Boolean> {
+        val w = thumb.width
+        val h = thumb.height
         val pixels = IntArray(w * h)
         thumb.getPixels(pixels, 0, w, 0, 0, w, h)
-        if (thumb !== bitmap) thumb.recycle()
 
         var lapSum = 0.0
         var lapSumSq = 0.0
@@ -27,9 +25,17 @@ class ScannerLiveAnalyzer(
             val row = y * w
             for (x in 1 until w - 1 step 2) {
                 val i = row + x
-                fun luma(p: Int) = (((p shr 16) and 255) * 77 + ((p shr 8) and 255) * 150 + (p and 255) * 29) shr 8
-                val c = luma(pixels[i])
-                val lap = (luma(pixels[i - 1]) + luma(pixels[i + 1]) + luma(pixels[i - w]) + luma(pixels[i + w]) - 4 * c).toDouble()
+                val cP = pixels[i]
+                val lP = pixels[i - 1]
+                val rP = pixels[i + 1]
+                val uP = pixels[i - w]
+                val dP = pixels[i + w]
+                val c = (((cP shr 16) and 255) * 77 + ((cP shr 8) and 255) * 150 + (cP and 255) * 29) shr 8
+                val l = (((lP shr 16) and 255) * 77 + ((lP shr 8) and 255) * 150 + (lP and 255) * 29) shr 8
+                val r = (((rP shr 16) and 255) * 77 + ((rP shr 8) and 255) * 150 + (rP and 255) * 29) shr 8
+                val u = (((uP shr 16) and 255) * 77 + ((uP shr 8) and 255) * 150 + (uP and 255) * 29) shr 8
+                val d = (((dP shr 16) and 255) * 77 + ((dP shr 8) and 255) * 150 + (dP and 255) * 29) shr 8
+                val lap = (l + r + u + d - 4 * c).toDouble()
                 lapSum += lap
                 lapSumSq += lap * lap
                 lumaSum += c
@@ -49,26 +55,36 @@ class ScannerLiveAnalyzer(
             if (now - lastAnalysis < 180L) return
             lastAnalysis = now
             val bitmap = proxy.toBitmap()
-            var cropped: Bitmap = bitmap
-            var upright: Bitmap = bitmap
+            var analysisBmp: Bitmap = bitmap
             try {
                 val crop = proxy.cropRect
-                if (crop.width() > 0 && crop.height() > 0 &&
+                val hasCrop = crop.width() > 0 && crop.height() > 0 &&
                     crop.left >= 0 && crop.top >= 0 && crop.right <= bitmap.width && crop.bottom <= bitmap.height &&
-                    (crop.width() != bitmap.width || crop.height() != bitmap.height)) {
-                    cropped = Bitmap.createBitmap(bitmap, crop.left, crop.top, crop.width(), crop.height())
-                }
-                upright = cropped
+                    (crop.width() != bitmap.width || crop.height() != bitmap.height)
+                val cropL = if (hasCrop) crop.left else 0
+                val cropT = if (hasCrop) crop.top else 0
+                val cropW = if (hasCrop) crop.width() else bitmap.width
+                val cropH = if (hasCrop) crop.height() else bitmap.height
+
                 val rotation = proxy.imageInfo.rotationDegrees
-                if (rotation != 0) {
-                    val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-                    upright = Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height, matrix, true)
+                val maxSide = maxOf(cropW, cropH)
+                val scale = minOf(1f, 320f / maxSide.coerceAtLeast(1))
+
+                if (hasCrop || rotation != 0 || scale < 1f) {
+                    val matrix = Matrix().apply {
+                        if (scale < 1f) postScale(scale, scale)
+                        if (rotation != 0) postRotate(rotation.toFloat())
+                    }
+                    analysisBmp = Bitmap.createBitmap(bitmap, cropL, cropT, cropW, cropH, matrix, true)
                 }
-                val (sharp, lowLight) = analyzeFrameQuality(upright)
-                onDetection(DocumentEdgeDetector.detect(upright), upright.width to upright.height, sharp, lowLight)
+
+                val (sharp, lowLight) = analyzeFrameQuality(analysisBmp)
+                val detection = DocumentEdgeDetector.detect(analysisBmp)
+                val frameW = if (rotation == 90 || rotation == 270) cropH else cropW
+                val frameH = if (rotation == 90 || rotation == 270) cropW else cropH
+                onDetection(detection, frameW to frameH, sharp, lowLight)
             } finally {
-                if (upright !== cropped) upright.recycle()
-                if (cropped !== bitmap) cropped.recycle()
+                if (analysisBmp !== bitmap) analysisBmp.recycle()
                 bitmap.recycle()
             }
         } catch (t: Throwable) {

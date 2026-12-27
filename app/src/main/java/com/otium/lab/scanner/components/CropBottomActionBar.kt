@@ -20,6 +20,7 @@ import com.otium.lab.R
 @Composable
 fun CropBottomActionBar(
     isProcessing: Boolean,
+    isCropValid: Boolean = true,
     onAutoDetect: () -> Unit,
     onResetFull: () -> Unit,
     onConfirmCrop: () -> Unit,
@@ -64,7 +65,7 @@ fun CropBottomActionBar(
 
             Button(
                 onClick = onConfirmCrop,
-                enabled = !isProcessing,
+                enabled = !isProcessing && isCropValid,
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                 shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),

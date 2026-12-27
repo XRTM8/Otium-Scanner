@@ -102,13 +102,17 @@ class DocumentStoreFolderAndSessionTest {
 
         // Removing first page must also remove its raw_* file
         session.removePage(0)
-        delay(50)
+        withTimeout(2000) {
+            while ((sessionDir.listFiles { f -> f.name.startsWith("raw_") }?.size ?: 0) > 1) delay(15)
+        }
         assertEquals(1, session.accumulatedPageFiles.size)
         assertEquals(1, sessionDir.listFiles { f -> f.name.startsWith("raw_") }?.size ?: 0)
 
         // Clearing session must delete all remaining page_* and raw_* files
         session.clearSession()
-        delay(50)
+        withTimeout(2000) {
+            while ((sessionDir.listFiles()?.size ?: 0) > 0) delay(15)
+        }
         assertEquals(0, session.accumulatedPageFiles.size)
         assertEquals(0, sessionDir.listFiles()?.size ?: 0)
         assertFalse(session.isReviewingBatch)

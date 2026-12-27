@@ -24,6 +24,7 @@ import com.otium.lab.R
 import com.otium.lab.scanner.util.PageEditEngine
 import com.otium.lab.ui.components.ZoetPill
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -33,10 +34,12 @@ fun PageWatermarkDialog(
     onApply: (Bitmap) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val presetPrivate = stringResource(R.string.watermark_preset_private)
     val presetReview = stringResource(R.string.watermark_preset_review)
     var watermarkText by remember { mutableStateOf(presetPrivate) }
     var opacity by remember { mutableFloatStateOf(55f) }
+    var isApplying by remember { mutableStateOf(false) }
 
     val basePreview by produceState<Bitmap?>(null, pageFile) {
         value = withContext(Dispatchers.IO) {
@@ -58,14 +61,12 @@ fun PageWatermarkDialog(
 
     DisposableEffect(Unit) {
         onDispose {
-            preview?.takeIf { !it.isRecycled }?.recycle()
             preview = null
-            basePreview?.takeIf { !it.isRecycled }?.recycle()
         }
     }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isApplying) onDismiss() },
         shape = RoundedCornerShape(20.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
@@ -124,23 +125,33 @@ fun PageWatermarkDialog(
         },
         confirmButton = {
             Button(
-                enabled = basePreview != null && watermarkText.isNotBlank(),
+                enabled = basePreview != null && watermarkText.isNotBlank() && !isApplying,
                 onClick = {
-                    val full = BitmapFactory.decodeFile(pageFile.absolutePath)
-                    if (full != null) {
-                        val result = PageEditEngine.applyWatermark(full, watermarkText, alpha = opacity.toInt())
-                        full.recycle()
-                        onApply(result)
-                    } else {
-                        onDismiss()
+                    isApplying = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.Default) {
+                            val full = runCatching { BitmapFactory.decodeFile(pageFile.absolutePath) }.getOrNull()
+                                ?: return@withContext null
+                            try {
+                                PageEditEngine.applyWatermark(full, watermarkText, alpha = opacity.toInt())
+                            } finally {
+                                if (!full.isRecycled) full.recycle()
+                            }
+                        }
+                        isApplying = false
+                        if (result != null) onApply(result) else onDismiss()
                     }
                 }
             ) {
-                Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+                if (isApplying) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !isApplying) {
                 Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
